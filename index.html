@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="description" content="Enmascara el agua de tus fotos para fotogrametría, sin subirlas a ningún servidor." />
+  <title>Enmascarador de agua</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2316181a'/%3E%3Cpath d='M4 19c4-4 8-4 12 0s8 4 12 0v9H4z' fill='%23ff5fa2'/%3E%3Cpath d='M4 15 12 6l6 6 4-3 6 5' fill='none' stroke='%23e8eaec' stroke-width='2'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+  <header class="top">
+    <h1>Enmascarador de agua</h1>
+    <div class="top-actions">
+      <button id="add-files" class="btn">Añadir fotos</button>
+      <button id="add-folder" class="btn">Añadir carpeta</button>
+      <button id="open-export" class="btn primary" disabled>Exportar…</button>
+    </div>
+    <input id="input-files" type="file" accept="image/*" multiple hidden />
+    <input id="input-folder" type="file" webkitdirectory multiple hidden />
+  </header>
+
+  <main class="layout" id="layout" data-empty>
+    <nav class="strip" aria-label="Fotos">
+      <ol id="photos"></ol>
+    </nav>
+
+    <section class="stage" aria-label="Editor">
+      <canvas id="canvas"></canvas>
+      <div id="busy" class="busy" hidden>Abriendo foto…</div>
+      <div id="failure" class="busy" hidden></div>
+
+      <div class="stage-bar" id="stage-bar">
+        <div class="seg" role="group" aria-label="Vista">
+          <button data-view="overlay" aria-pressed="true">Agua marcada</button>
+          <button data-view="mask" aria-pressed="false">Máscara</button>
+          <button data-view="photo" aria-pressed="false">Foto</button>
+        </div>
+        <span id="readout" class="readout"></span>
+        <div class="seg" role="group" aria-label="Zoom">
+          <button id="zoom-out" aria-label="Alejar">−</button>
+          <button id="zoom-fit">Ajustar</button>
+          <button id="zoom-in" aria-label="Acercar">+</button>
+        </div>
+      </div>
+
+      <div class="empty" id="empty">
+        <h2>Suelta aquí las fotos del vuelo</h2>
+        <p>El agua cambia de una foto a otra y confunde a la fotogrametría. Aquí la detectas, la corriges si hace falta y exportas una máscara por foto para que tu programa la ignore.</p>
+        <div class="empty-actions">
+          <button id="empty-files" class="btn primary">Elegir fotos</button>
+          <button id="empty-folder" class="btn">Elegir carpeta</button>
+        </div>
+        <p class="note">JPG, PNG o WebP. Todo se procesa en tu equipo: las fotos no se suben a ningún sitio.</p>
+      </div>
+      <div class="drop" id="drop" hidden>Suelta para añadir</div>
+    </section>
+
+    <aside class="panel" aria-label="Herramientas">
+      <section>
+        <h2>Detectar</h2>
+        <div class="seg wide" role="group" aria-label="Calidad de la detección">
+          <button data-quality="preciso" aria-pressed="true">Precisa</button>
+          <button data-quality="rapido" aria-pressed="false">Rápida</button>
+        </div>
+        <p class="note" id="quality-note"></p>
+        <button id="detect" class="btn primary wide">Detectar agua</button>
+        <button id="detect-one" class="btn wide">Solo esta foto</button>
+        <div id="progress" class="progress" hidden>
+          <progress id="progress-bar" max="1" value="0"></progress>
+          <span id="progress-text" role="status"></span>
+          <button id="cancel" class="link">Detener</button>
+        </div>
+        <p id="detect-error" class="error" role="alert" hidden></p>
+      </section>
+
+      <section>
+        <h2>Ajustar <small>todas las fotos</small></h2>
+        <label class="field">Sensibilidad <output id="out-sensitivity"></output>
+          <input id="sensitivity" type="range" min="5" max="95" step="1" />
+        </label>
+        <label class="field">Margen alrededor del agua <output id="out-margin"></output>
+          <input id="margin" type="range" min="0" max="100" step="1" />
+        </label>
+        <label class="field">Ignorar manchas menores que <output id="out-area"></output>
+          <input id="area" type="range" min="0" max="20" step="1" />
+        </label>
+      </section>
+
+      <section id="retouch">
+        <h2>Retocar <small>esta foto</small></h2>
+        <div class="seg wide" role="group" aria-label="Qué se marca">
+          <button data-mode="water" aria-pressed="true">Es agua</button>
+          <button data-mode="land" aria-pressed="false">No es agua</button>
+        </div>
+        <div class="tools" role="group" aria-label="Herramienta">
+          <button data-tool="wand" aria-pressed="true" title="Varita (V)">Varita</button>
+          <button data-tool="brush" aria-pressed="false" title="Pincel (B)">Pincel</button>
+          <button data-tool="polygon" aria-pressed="false" title="Polígono (P)">Polígono</button>
+          <button data-tool="pan" aria-pressed="false" title="Mover (H, o barra espaciadora)">Mover</button>
+        </div>
+        <p class="note" id="tool-note"></p>
+        <label class="field" id="field-tolerance">Tolerancia <output id="out-tolerance"></output>
+          <input id="tolerance" type="range" min="4" max="90" step="1" />
+        </label>
+        <label class="field" id="field-brush" hidden>Tamaño <output id="out-brush"></output>
+          <input id="brush" type="range" min="4" max="200" step="2" />
+        </label>
+        <button id="close-polygon" class="btn wide" hidden>Cerrar polígono</button>
+        <div class="row">
+          <button id="undo" class="btn" disabled>Deshacer</button>
+          <button id="redo" class="btn" disabled>Rehacer</button>
+        </div>
+        <div class="row">
+          <button id="no-water" class="btn">No hay agua</button>
+          <button id="clear-edits" class="btn">Quitar retoques</button>
+        </div>
+      </section>
+
+      <details class="keys">
+        <summary>Atajos de teclado</summary>
+        <dl>
+          <dt>← →</dt><dd>Foto anterior / siguiente</dd>
+          <dt>V B P H</dt><dd>Varita, pincel, polígono, mover</dd>
+          <dt>X</dt><dd>Alternar agua / no es agua</dd>
+          <dt>[ ]</dt><dd>Tamaño o tolerancia</dd>
+          <dt>Q</dt><dd>Ver la foto mientras se mantiene</dd>
+          <dt>Espacio</dt><dd>Mover la foto</dd>
+          <dt>Ctrl Z</dt><dd>Deshacer (con Mayús, rehacer)</dd>
+          <dt>Supr</dt><dd>Quitar la foto de la lista</dd>
+        </dl>
+      </details>
+    </aside>
+  </main>
+
+  <dialog id="export" aria-labelledby="export-title">
+    <form method="dialog">
+      <h2 id="export-title">Exportar</h2>
+      <fieldset>
+        <legend>Qué exportar</legend>
+        <label class="choice"><input type="radio" name="what" value="mask" checked />
+          <span><b>Máscaras</b> Un PNG en blanco y negro por foto. Las originales no se tocan.</span></label>
+        <label class="choice"><input type="radio" name="what" value="painted" />
+          <span><b>Fotos con el agua en negro</b> Solo si tu programa no admite máscaras. Se conservan los datos EXIF y GPS de los JPG.</span></label>
+      </fieldset>
+      <div id="mask-options">
+        <label class="field">Programa
+          <select id="preset"></select>
+        </label>
+        <div id="custom" hidden>
+          <label class="field">Nombre de cada máscara
+            <input id="template" type="text" spellcheck="false" autocomplete="off" />
+          </label>
+          <label class="check"><input id="invert" type="checkbox" /> Invertir: agua en blanco</label>
+        </div>
+        <p class="sample"><span id="sample-from"></span> → <b id="sample-to"></b></p>
+        <p class="note" id="steps"></p>
+      </div>
+      <p class="warn" id="export-warning" hidden></p>
+      <p class="error" id="export-error" role="alert" hidden></p>
+      <div id="export-progress" class="progress" hidden>
+        <progress id="export-bar" max="1" value="0"></progress>
+        <span id="export-text" role="status"></span>
+      </div>
+      <div class="dialog-actions">
+        <button value="cancel" class="btn" id="export-close">Cerrar</button>
+        <button type="button" class="btn" id="export-folder">Guardar en una carpeta…</button>
+        <button type="button" class="btn primary" id="export-zip">Descargar ZIP</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
