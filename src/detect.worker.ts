@@ -3,7 +3,7 @@ import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url';
 import mjsUrl from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs?url';
 import { hasGpu } from './core/gpu';
 import { decodeWork, deflate } from './core/pixels';
-import { doubtful, refineProbability } from './core/refine';
+import { compact, doubtful, refineProbability } from './core/refine';
 import { cutTile, TILE, TileBlend, tileStarts, wholeTile, withOverview } from './core/tiles';
 import { photoKey, recall, remember } from './store';
 import type { DetectRequest, DetectResponse, Detection } from './core/messages';
@@ -53,7 +53,8 @@ async function fetchModel(id: number, url: string): Promise<Uint8Array> {
 
 const createSession = (model: Uint8Array, provider: Backend) =>
   ort.InferenceSession.create(model, {
-    executionProviders: [provider],
+    // Las entradas miden siempre lo mismo: reutilizar los búferes exactos ocupa menos memoria gráfica.
+    executionProviders: [provider === 'webgpu' ? { name: provider, storageBufferCacheMode: 'simple' } : provider],
     // Los pesos van en 8 bits: que los expanda una sola vez al cargar, no en cada foto.
     extra: { session: { disable_quant_qdq: '1' } },
   });
@@ -109,8 +110,8 @@ async function analyse(request: DetectRequest, model: ort.InferenceSession): Pro
     }
   }
   const water = withOverview(blend.result(), blend.w, blend.h, whole.data, whole.side);
-  const prob = refineProbability(water, blend.w, blend.h, rgba, w, h);
-  return { prob: await deflate(prob), w, h, fullW, fullH, doubt: doubtful(prob, w, h) };
+  const prob = compact(refineProbability(water, blend.w, blend.h, rgba, w, h));
+  return { prob: await deflate(prob), w, h, fullW, fullH, doubt: doubtful(water, blend.w, blend.h) };
 }
 
 async function detect(request: DetectRequest): Promise<void> {

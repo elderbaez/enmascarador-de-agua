@@ -17,6 +17,7 @@ import onnx
 import onnxruntime
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from onnx import helper, numpy_helper
 
 from red import PATCH, Agua
@@ -85,7 +86,9 @@ def main(weights, target):
     model.eval()
     fuse_batchnorm(model)
     wrapped = Exportable(model).eval()
-    image = torch.rand(1, SIDE, SIDE, 3) * 255
+    # Manchas de color suaves: con ruido puro la red daría respuestas que no se ven en una foto.
+    spots = F.interpolate(torch.rand(1, 3, 12, 12), size=(SIDE, SIDE), mode='bicubic').clamp(0, 1)
+    image = spots.permute(0, 2, 3, 1).contiguous() * 255
     with tempfile.TemporaryDirectory() as folder:
         full = os.path.join(folder, 'agua.onnx')
         torch.onnx.export(wrapped, (image,), full, input_names=['image'], output_names=['water'],
@@ -95,7 +98,8 @@ def main(weights, target):
         expected = wrapped(image).numpy()
     session = onnxruntime.InferenceSession(target, providers=['CPUExecutionProvider'])
     got = session.run(None, {'image': image.numpy()})[0]
-    print(f'{target}: {os.path.getsize(target) / 1e6:.1f} MB, diferencia media {np.abs(got - expected).mean():.4f} en logits')
+    # En logits: por debajo de 1 no cambia la máscara más que en algún píxel del borde.
+    print(f'{target}: {os.path.getsize(target) / 1e6:.1f} MB, diferencia media {np.abs(got - expected).mean():.2f} en logits')
 
 
 if __name__ == '__main__':

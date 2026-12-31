@@ -68,6 +68,19 @@ export function refineProbability(
   return out;
 }
 
+/**
+ * Quita del mapa la precisión que no cambia ninguna máscara: 32 niveles bastan
+ * para el ajuste de sensibilidad, que va del 5 al 95 %. Así ocupa menos de la
+ * mitad al comprimirlo, y un lote largo guarda cientos.
+ */
+export function compact(prob: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
+  for (let i = 0; i < prob.length; i++) {
+    const p = prob[i];
+    prob[i] = p < 13 ? 0 : p > 242 ? 255 : (p & 0xf8) | 4;
+  }
+  return prob;
+}
+
 /** Media por bloques de la foto, con cada canal en 0..1. */
 export function downsample(rgba: Uint8ClampedArray, w: number, h: number, lw: number, lh: number): Float32Array[] {
   const n = lw * lh;
@@ -136,15 +149,15 @@ export function boxMean(src: Float32Array, w: number, h: number, r: number): Flo
  * Fracción de la foto en la que el modelo no se decide. En las orillas siempre
  * hay una franja estrecha de duda; solo cuentan las zonas más anchas que eso.
  */
-export function doubtful(prob: Uint8Array, w: number, h: number): number {
-  const CELL = 16;
+export function doubtful(prob: Float32Array, w: number, h: number): number {
+  const CELL = 8;
   const cols = Math.floor(w / CELL), rows = Math.floor(h / CELL);
   let cells = 0;
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       let n = 0;
       for (let y = r * CELL; y < (r + 1) * CELL; y++) {
-        for (let i = y * w + c * CELL, end = i + CELL; i < end; i++) if (prob[i] > 50 && prob[i] < 205) n++;
+        for (let i = y * w + c * CELL, end = i + CELL; i < end; i++) if (prob[i] > 0.2 && prob[i] < 0.8) n++;
       }
       if (n > CELL * CELL * 0.8) cells++;
     }

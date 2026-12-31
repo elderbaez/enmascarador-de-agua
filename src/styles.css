@@ -104,6 +104,7 @@ a.btn { display: inline-grid; place-items: center; text-decoration: none; }
 .progress progress::-webkit-progress-value { background: var(--mark); }
 .progress progress::-moz-progress-bar { background: var(--mark); }
 .panel summary { cursor: pointer; }
+.stack { display: grid; gap: 10px; margin-top: 12px; }
 #retouch summary { font-weight: 650; }
 .keys summary { font-size: 13px; color: var(--muted); }
 .keys dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12.5px; margin-top: 8px; }

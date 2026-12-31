@@ -51,9 +51,19 @@ export function largeContext(w: number, h: number): OffscreenCanvasRenderingCont
   return ctx;
 }
 
-/** Los mapas de probabilidad ocupan ~3 MB por foto; comprimidos, unas decenas de KB. */
+/**
+ * Los mapas de probabilidad ocupan ~3 MB por foto; comprimidos, unos cientos de
+ * KB. Se evita meterlos antes en un Blob: el navegador tarda en soltarlo, y en
+ * un lote de cientos de fotos se acumularía cerca de un giga.
+ */
 export async function deflate(data: Uint8Array<ArrayBuffer>): Promise<Blob> {
-  return new Response(new Blob([data]).stream().pipeThrough(new CompressionStream('deflate'))).blob();
+  const raw = new ReadableStream<Uint8Array<ArrayBuffer>>({
+    start(ctrl) {
+      ctrl.enqueue(data);
+      ctrl.close();
+    },
+  });
+  return new Response(raw.pipeThrough(new CompressionStream('deflate'))).blob();
 }
 
 export async function inflate(blob: Blob): Promise<Uint8Array<ArrayBuffer>> {

@@ -13,8 +13,6 @@ import { downsample, resize } from './refine';
 export const TILE = 504;
 /** Solape mínimo entre teselas vecinas. */
 const OVERLAP = 56;
-/** Cuánto pesa la vista general frente al detalle. */
-const OVERVIEW = 0.5;
 
 /** Posiciones (pares) de las teselas que cubren `length` píxeles. */
 export function tileStarts(length: number): number[] {
@@ -44,10 +42,14 @@ export function wholeTile(rgba: Uint8ClampedArray, w: number, h: number, out: Fl
   });
 }
 
-/** Suma al detalle la vista general, ambos en logits, y los convierte en probabilidad. */
+/**
+ * Junta el detalle con la vista general, ambos en logits, y da la probabilidad.
+ * La vista general solo puede añadir agua: encogidos, los pasos estrechos entre
+ * casas desaparecen, y no debe borrarlos.
+ */
 export function withOverview(detail: Float32Array, w: number, h: number, whole: Float32Array, side: number): Float32Array {
   const wide = resize(whole, side, side, w, h);
-  return detail.map((v, i) => 1 / (1 + Math.exp(-(v + OVERVIEW * wide[i]))));
+  return detail.map((v, i) => 1 / (1 + Math.exp(-(v + Math.max(0, wide[i])))));
 }
 
 /** Acumula las salidas del modelo (a `1/scale` de la entrada) en un mapa de toda la foto. */

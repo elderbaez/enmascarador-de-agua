@@ -1,4 +1,4 @@
-import { EDIT_LAND, EDIT_NONE, EDIT_WATER, WORK_MAX, workSize, type MaskParams } from './core/mask';
+import { EDIT_LAND, EDIT_NONE, EDIT_WATER, workSize, type MaskParams } from './core/mask';
 import { hasGpu } from './core/gpu';
 import { DetectError, Detector } from './detector';
 import { MaskFiles } from './masks';
@@ -11,8 +11,11 @@ import { fromDrop, fromInput, sortIncoming, type Incoming } from './ui/files';
 import { formatPercent, PhotoList } from './ui/list';
 import { canKeepAwake, keepAwake } from './wake';
 
-/** Lado mayor con el que el modelo ve la foto: a más detalle, más teselas que analizar. */
-const DETAIL = { maximo: WORK_MAX, rapido: 1344 };
+/**
+ * Lado mayor con el que el modelo ve la foto: a más detalle, más teselas que
+ * analizar (13 y 7 en una foto 4:3). Por encima de 1848 ya casi no mejora.
+ */
+const DETAIL = { maximo: 1848, rapido: 1260 };
 
 const photos: Photo[] = [];
 const params: MaskParams = { ...DEFAULT_PARAMS };
@@ -26,7 +29,7 @@ let pending: Photo[] = [];
 
 const TITLE = document.title;
 /** Fracción de la foto sin una respuesta clara a partir de la cual se avisa. */
-const MAX_DOUBT = 0.01;
+const MAX_DOUBT = 0.015;
 
 // ------------------------------------------------------------------ editor
 
@@ -321,13 +324,13 @@ function showDetail(): void {
   press('detail', detail);
   $('detail-note').textContent =
     detector.backend === 'wasm'
-      ? 'Este navegador no usa la gráfica para el cálculo y tardará bastante más. Con el modo rápido se reduce a menos de la mitad.'
+      ? 'Este navegador no usa la gráfica para el cálculo y tardará bastante más. Con el modo rápido se reduce casi a la mitad.'
       : detail === 'maximo'
         ? 'Recomendado. Distingue pasos estrechos entre casas y orillas complicadas.'
-        : 'Tarda menos de la mitad, pero pierde los detalles más finos.';
+        : 'Tarda casi la mitad y pierde algo de precisión en los detalles más finos.';
 }
 
-const areaFraction = (step: number) => (step / 20) ** 2 * 0.05;
+const areaFraction = (step: number) => (step / 20) ** 3 * 0.05;
 
 function showParams(): void {
   $('out-sensitivity').textContent = `${Math.round(params.sensitivity * 100)} %`;
@@ -374,7 +377,7 @@ function slider(id: string, value: number, set: (v: number) => void): void {
 
 slider('sensitivity', params.sensitivity * 100, (v) => { params.sensitivity = v / 100; paramsChanged(); });
 slider('margin', params.margin, (v) => { params.margin = v; paramsChanged(); });
-slider('area', Math.sqrt(params.minArea / 0.05) * 20, (v) => { params.minArea = areaFraction(v); paramsChanged(); });
+slider('area', Math.cbrt(params.minArea / 0.05) * 20, (v) => { params.minArea = areaFraction(v); paramsChanged(); });
 const setTolerance = (v: number) => { editor.tolerance = v; $('out-tolerance').textContent = String(v); };
 const setBrush = (v: number) => { editor.brush = v; $('out-brush').textContent = `${v} px`; editor.draw(); };
 slider('tolerance', editor.tolerance, setTolerance);

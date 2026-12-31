@@ -91,31 +91,33 @@
 
       <details id="retouch">
         <summary>Retocar a mano <small>solo si hace falta</small></summary>
-        <div class="seg wide" role="group" aria-label="Qué se marca">
-          <button data-mode="water" aria-pressed="true">Es agua</button>
-          <button data-mode="land" aria-pressed="false">No es agua</button>
-        </div>
-        <div class="tools" role="group" aria-label="Herramienta">
-          <button data-tool="wand" aria-pressed="true" title="Varita (V)">Varita</button>
-          <button data-tool="brush" aria-pressed="false" title="Pincel (B)">Pincel</button>
-          <button data-tool="polygon" aria-pressed="false" title="Polígono (P)">Polígono</button>
-          <button data-tool="pan" aria-pressed="false" title="Mover (H, o barra espaciadora)">Mover</button>
-        </div>
-        <p class="note" id="tool-note"></p>
-        <label class="field" id="field-tolerance">Tolerancia <output id="out-tolerance"></output>
-          <input id="tolerance" type="range" min="4" max="90" step="1" />
-        </label>
-        <label class="field" id="field-brush" hidden>Tamaño <output id="out-brush"></output>
-          <input id="brush" type="range" min="4" max="200" step="2" />
-        </label>
-        <button id="close-polygon" class="btn wide" hidden>Cerrar polígono</button>
-        <div class="row">
-          <button id="undo" class="btn" disabled>Deshacer</button>
-          <button id="redo" class="btn" disabled>Rehacer</button>
-        </div>
-        <div class="row">
-          <button id="no-water" class="btn">No hay agua</button>
-          <button id="clear-edits" class="btn">Quitar retoques</button>
+        <div class="stack">
+          <div class="seg wide" role="group" aria-label="Qué se marca">
+            <button data-mode="water" aria-pressed="true">Es agua</button>
+            <button data-mode="land" aria-pressed="false">No es agua</button>
+          </div>
+          <div class="tools" role="group" aria-label="Herramienta">
+            <button data-tool="wand" aria-pressed="true" title="Varita (V)">Varita</button>
+            <button data-tool="brush" aria-pressed="false" title="Pincel (B)">Pincel</button>
+            <button data-tool="polygon" aria-pressed="false" title="Polígono (P)">Polígono</button>
+            <button data-tool="pan" aria-pressed="false" title="Mover (H, o barra espaciadora)">Mover</button>
+          </div>
+          <p class="note" id="tool-note"></p>
+          <label class="field" id="field-tolerance">Tolerancia <output id="out-tolerance"></output>
+            <input id="tolerance" type="range" min="4" max="90" step="1" />
+          </label>
+          <label class="field" id="field-brush" hidden>Tamaño <output id="out-brush"></output>
+            <input id="brush" type="range" min="4" max="200" step="2" />
+          </label>
+          <button id="close-polygon" class="btn wide" hidden>Cerrar polígono</button>
+          <div class="row">
+            <button id="undo" class="btn" disabled>Deshacer</button>
+            <button id="redo" class="btn" disabled>Rehacer</button>
+          </div>
+          <div class="row">
+            <button id="no-water" class="btn">No hay agua</button>
+            <button id="clear-edits" class="btn">Quitar retoques</button>
+          </div>
         </div>
       </details>
 

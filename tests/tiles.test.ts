@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { doubtful, refineProbability, resize } from '../src/core/refine';
+import { baseMask } from '../src/core/mask';
+import { compact, doubtful, refineProbability, resize } from '../src/core/refine';
 import { cutTile, TILE, TileBlend, tileStarts, wholeTile, withOverview } from '../src/core/tiles';
 
 describe('teselas', () => {
@@ -57,12 +58,13 @@ describe('vista general', () => {
     expect(at(0, TILE - 1)).toEqual([40, 90, 7]);
   });
 
-  it('decide donde el detalle no lo tiene claro y no estorba donde sí', () => {
-    const whole = new Float32Array(16).fill(4);
-    const [unsure, land, water] = withOverview(Float32Array.from([0, -8, 8]), 3, 1, whole, 4);
-    expect(unsure).toBeGreaterThan(0.7);
+  it('añade agua donde el detalle duda, pero nunca la quita', () => {
+    const detail = Float32Array.from([0, -8, 3]);
+    const [unsure, land] = withOverview(detail, 3, 1, new Float32Array(16).fill(4), 4);
+    expect(unsure).toBeGreaterThan(0.9);
     expect(land).toBeLessThan(0.05);
-    expect(water).toBeGreaterThan(0.99);
+    const alley = withOverview(detail, 3, 1, new Float32Array(16).fill(-9), 4)[2];
+    expect(alley).toBeCloseTo(1 / (1 + Math.exp(-3)), 5);
   });
 });
 
@@ -79,11 +81,22 @@ describe('refinado', () => {
     expect(new Set(out)).toEqual(new Set([153]));
   });
 
+  it('al compactar el mapa la máscara apenas cambia, con cualquier sensibilidad', () => {
+    const levels = Uint8Array.from({ length: 256 }, (_, i) => i);
+    const packed = compact(levels.slice());
+    expect(new Set(packed).size).toBeLessThanOrEqual(32);
+    for (let s = 5; s <= 95; s++) {
+      const params = { sensitivity: s / 100, margin: 0, minArea: 0 };
+      const water = (m: Uint8Array) => baseMask(m, 256, 1, params).reduce((a, b) => a + b, 0);
+      expect(Math.abs(water(packed) - water(levels))).toBeLessThanOrEqual(4);
+    }
+  });
+
   it('señala las zonas dudosas, pero no las orillas', () => {
-    const w = 160, h = 160;
-    const edge = new Uint8Array(w * h).map((_, i) => ((i % w) < 77 ? 0 : (i % w) < 83 ? 128 : 255));
+    const w = 80, h = 80;
+    const edge = new Float32Array(w * h).map((_, i) => ((i % w) < 37 ? 0 : (i % w) < 41 ? 0.5 : 1));
     expect(doubtful(edge, w, h)).toBe(0);
-    const patch = new Uint8Array(w * h).map((_, i) => ((i % w) < 80 && i < w * 80 ? 128 : 0));
+    const patch = new Float32Array(w * h).map((_, i) => ((i % w) < 40 && i < w * 40 ? 0.5 : 0));
     expect(doubtful(patch, w, h)).toBe(0.25);
   });
 });

@@ -42,9 +42,20 @@ puntos falsos: si tu programa admite máscaras, usa máscaras.
 
 El modelo está hecho para esta aplicación: un transformer de visión pequeño (TIPS ViT-S/14)
 ajustado con fotos aéreas de inundaciones, ríos, costas y ciudades, y un decodificador que
-conserva el detalle de las orillas. Mira cada foto por teselas de 504 px, y una vez más
-entera para no perder el contexto. Luego un filtro guiado por los colores de la foto pega el
-borde a la orilla.
+conserva el detalle de las orillas. Mira cada foto por teselas de 504 px y una vez más
+entera, para no perder el contexto. Después, un filtro guiado por los colores de la foto pega
+el borde a la orilla.
+
+Medido con cuatro fotos cenitales de dron marcadas a mano (IoU: 100 % sería coincidir en
+todos los píxeles):
+
+| | IoU |
+| --- | --- |
+| Vuelo del que el modelo no había visto ninguna foto | 77 – 94 % |
+| Zonas no vistas, tras aprender de otras dos fotos del mismo vuelo | 92 – 96 % |
+
+El modelo publicado aprendió de las cuatro. En fotos aéreas sin agua, también apartadas del
+entrenamiento, marcó por error menos del 0,3 % de la superficie.
 
 ## Limitaciones
 

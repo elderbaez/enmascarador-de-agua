@@ -27,7 +27,7 @@ export interface Photo {
   thumb: ImageBitmap | null;
 }
 
-export const DEFAULT_PARAMS: MaskParams = { sensitivity: 0.6, margin: 10, minArea: 0.002 };
+export const DEFAULT_PARAMS: MaskParams = { sensitivity: 0.5, margin: 2, minArea: 0.0004 };
 
 /** Tiene máscara que exportar: la ha analizado el modelo o se ha retocado a mano. */
 export const hasMask = (p: Photo): boolean => p.fullW > 0 && (p.prob !== null || p.edits !== null);
