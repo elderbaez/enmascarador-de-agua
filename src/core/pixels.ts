@@ -18,6 +18,25 @@ export function context(w: number, h: number): OffscreenCanvasRenderingContext2D
   return ctx;
 }
 
+/**
+ * Los navegadores limitan el tamaño de un lienzo (iPadOS, sobre todo) y al
+ * superarlo no avisan: lo dejan vacío. Mejor un error que una foto en negro.
+ */
+export function largeContext(w: number, h: number): OffscreenCanvasRenderingContext2D {
+  const ctx = context(w, h);
+  let works = false;
+  try {
+    ctx.fillRect(w - 1, h - 1, 1, 1);
+    works = ctx.getImageData(w - 1, h - 1, 1, 1).data[3] === 255;
+    ctx.clearRect(w - 1, h - 1, 1, 1);
+  } catch { /* algunos navegadores lanzan un error en vez de dejarlo vacío */ }
+  if (!works) {
+    const mp = Math.round((w * h) / 1e6);
+    throw new Error(`este dispositivo no puede generar fotos de ${mp} megapíxeles. Exporta las máscaras o usa un ordenador.`);
+  }
+  return ctx;
+}
+
 /** Los mapas de probabilidad ocupan ~2 MB por foto; comprimidos, unas decenas de KB. */
 export async function deflate(data: Uint8Array<ArrayBuffer>): Promise<Blob> {
   return new Response(new Blob([data]).stream().pipeThrough(new CompressionStream('deflate'))).blob();

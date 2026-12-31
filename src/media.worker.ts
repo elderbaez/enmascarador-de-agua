@@ -1,5 +1,5 @@
 import { buildMask, coverage, decodeRuns, rowUpsampler, toSensorOrientation } from './core/mask';
-import { context, inflate } from './core/pixels';
+import { context, inflate, largeContext } from './core/pixels';
 import { encodeGrayPng } from './core/png';
 import { parseJpeg, readHeader, withMetadata, withoutRotation } from './core/jpeg';
 import type { MaskSource, MediaResponse, MediaResults, MediaTask } from './core/messages';
@@ -60,7 +60,7 @@ async function exportPainted(file: File, s: MaskSource): Promise<MediaResults['p
   const { header, info, m } = await sensorMask(file, s);
   const bitmap = await createImageBitmap(info ? withoutRotation(file, header, info) : file);
   const { width, height } = bitmap;
-  const ctx = context(width, height);
+  const ctx = largeContext(width, height);
   ctx.drawImage(bitmap, 0, 0);
   bitmap.close();
   const fill = rowUpsampler(m.mask, m.w, m.h, width, height);

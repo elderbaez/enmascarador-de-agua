@@ -131,13 +131,20 @@ export function setupExport({ pool, photos, params, done }: Deps): () => void {
   $('export-zip').onclick = () =>
     run(async (job) => {
       let count = 0;
+      let failure: unknown;
       async function* entries() {
-        for await (const f of files(job)) {
-          count++;
-          yield { name: f.path, input: f.blob, lastModified: new Date() };
+        try {
+          for await (const f of files(job)) {
+            count++;
+            yield { name: f.path, input: f.blob, lastModified: new Date() };
+          }
+        } catch (e) {
+          failure = e;
+          throw e;
         }
       }
-      const blob = await new Response(makeZip(entries())).blob();
+      // Si falla una foto, el navegador da un «Failed to fetch» genérico: se recupera la causa.
+      const blob = await new Response(makeZip(entries())).blob().catch((e) => { throw failure ?? e; });
       if (job.cancelled) return '';
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
