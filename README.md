@@ -62,7 +62,7 @@ entrenamiento, marcó por error menos del 0,3 % de la superficie.
 - La detección no es perfecta. Lo que peor lleva: agua turbia y lisa que llena toda la foto,
   sombras muy oscuras, charcos pequeños y agua tapada por árboles o basura.
 - Cuenta con una gráfica compatible con WebGPU (Chrome, Edge y Safari recientes). Sin ella va
-  por CPU y tarda bastante más.
+  por el procesador y tarda bastante más.
 - Los navegadores no abren TIFF ni RAW/DNG: conviértelos antes a JPG.
 - Los resultados se guardan 30 días en el navegador; los retoques a mano, no. Descarga las
   máscaras antes de cerrar la pestaña.
@@ -82,8 +82,11 @@ con cada cambio en `main`.
 
 - `src/core/`: teselas, máscara, refinado de bordes, varita, PNG, metadatos JPEG y nombres.
   Sin interfaz.
-- `src/detector.ts` y `src/detect.worker.ts`: ejecución del modelo con ONNX Runtime Web, y
-  vigilancia para que un fallo de la gráfica no detenga el lote.
+- `src/detector.ts` y `src/detect.worker.ts`: análisis de cada foto, y vigilancia para que un
+  fallo de la gráfica no detenga el lote.
+- `src/engine-gpu.ts` y `src/core/shaders.ts`: la red en WebGPU. Antes de usarla comprueba que
+  la gráfica da el resultado correcto. `src/engine-cpu.ts`: la misma red en el procesador, con
+  ONNX Runtime Web.
 - `src/store.ts`: resultados guardados, para reanudar.
 - `src/media.worker.ts` y `src/masks.ts`: miniaturas y máscaras exportadas.
 - `src/ui/`: editor, lista y diálogo de exportación.

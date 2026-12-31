@@ -25,7 +25,8 @@ class FakeWorker {
   }
 }
 
-const create = () => new Detector({ download() {}, ready() {}, tile() {} });
+const trial = { avoid: false, start: vi.fn(), end: vi.fn() };
+const create = (t = trial) => new Detector({ download() {}, ready() {}, tile() {} }, t);
 
 describe('vigilancia del detector', () => {
   beforeEach(() => {
@@ -79,6 +80,34 @@ describe('vigilancia del detector', () => {
     await vi.advanceTimersByTimeAsync(70_000);
     expect((await result).w).toBe(4);
     expect(workers).toBe(2);
+  });
+
+  it('reinicia también un proceso que se atasca al prepararse', async () => {
+    script = (n) => (n === 1 ? [] : [done]);
+    const result = create().run(photo, 2016);
+    await vi.advanceTimersByTimeAsync(260_000);
+    expect((await result).w).toBe(4);
+    expect(workers).toBe(2);
+  });
+
+  it('la prueba de la gráfica dura hasta la primera foto terminada', async () => {
+    trial.start.mockClear();
+    trial.end.mockClear();
+    script = (n) => (n === 1 ? [{ ...done, saved: true } as Reply] : [{ type: 'ready', backend: 'webgpu' }, done]);
+    const detector = create();
+    await detector.run(photo, 2016); // recuperada: todavía no se ha usado la gráfica
+    expect(trial.start).toHaveBeenCalledTimes(1);
+    expect(trial.end).not.toHaveBeenCalled();
+    await detector.run(photo, 2016);
+    expect(trial.end).toHaveBeenCalledTimes(1);
+    await detector.run(photo, 2016);
+    expect(trial.start).toHaveBeenCalledTimes(2);
+  });
+
+  it('si la gráfica cerró la página la última vez, va por CPU desde el principio', async () => {
+    script = () => [done];
+    await create({ ...trial, avoid: true }).run(photo, 2016);
+    expect(requests[0].cpu).toBe(true);
   });
 
   it('un error del modelo detiene el lote y uno de la foto no', async () => {

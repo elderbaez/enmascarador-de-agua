@@ -1,5 +1,14 @@
 import type { MaskParams } from './mask';
 
+export type Backend = 'webgpu' | 'wasm';
+
+/** El modelo listo para usarse, en la gráfica o en la CPU. */
+export interface Engine {
+  backend: Backend;
+  /** Recibe una tesela de TILE × TILE × 3 (0..255) y devuelve los logits a la mitad de resolución. */
+  run(input: Float32Array): Promise<Float32Array>;
+}
+
 export interface DetectRequest {
   id: number;
   file: File;
@@ -25,7 +34,7 @@ export interface Detection {
 
 export type DetectResponse =
   | { id: number; type: 'download'; loaded: number; total: number }
-  | { id: number; type: 'ready'; backend: 'webgpu' | 'wasm' }
+  | { id: number; type: 'ready'; backend: Backend }
   | { id: number; type: 'tile'; done: number; total: number }
   | ({ id: number; type: 'done' } & Detection)
   /** La gráfica ha dejado de responder: hay que empezar de nuevo con otro proceso. */

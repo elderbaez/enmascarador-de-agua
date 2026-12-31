@@ -1,25 +1,12 @@
-import * as ort from 'onnxruntime-web/webgpu';
-import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url';
-import mjsUrl from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs?url';
-import { hasGpu } from './core/gpu';
+import { cpuEngine } from './engine-cpu';
+import { gpuEngine } from './engine-gpu';
 import { decodeWork, deflate } from './core/pixels';
 import { compact, doubtful, refineProbability } from './core/refine';
 import { cutTile, TILE, TileBlend, tileStarts, wholeTile, withOverview } from './core/tiles';
 import { photoKey, recall, remember } from './store';
-import type { DetectRequest, DetectResponse, Detection } from './core/messages';
+import type { DetectRequest, DetectResponse, Detection, Engine } from './core/messages';
 
-// El .mjs va aparte porque cada hilo de cálculo lo carga por su cuenta; si se
-// dejara dentro de este worker, los hilos lo arrancarían de nuevo y se bloquearía.
-ort.env.wasm.wasmPaths = {
-  wasm: new URL(wasmUrl, self.location.href).href,
-  mjs: new URL(mjsUrl, self.location.href).href,
-};
-ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
-ort.env.logLevel = 'error';
-
-type Backend = 'webgpu' | 'wasm';
-let session: ort.InferenceSession | null = null;
-let backend: Backend = 'wasm';
+let engine: Engine | null = null;
 
 /** La gráfica ha fallado; el proceso principal arrancará otro worker desde cero. */
 class GpuLost extends Error {}
@@ -51,43 +38,32 @@ async function fetchModel(id: number, url: string): Promise<Uint8Array> {
   return new Uint8Array(await blob.arrayBuffer());
 }
 
-const createSession = (model: Uint8Array, provider: Backend) =>
-  ort.InferenceSession.create(model, {
-    // Las entradas miden siempre lo mismo: reutilizar los búferes exactos ocupa menos memoria gráfica.
-    executionProviders: [provider === 'webgpu' ? { name: provider, storageBufferCacheMode: 'simple' } : provider],
-    // Los pesos van en 8 bits: que los expanda una sola vez al cargar, no en cada foto.
-    extra: { session: { disable_quant_qdq: '1' } },
-  });
-
-async function load({ id, modelUrl, cpu }: DetectRequest): Promise<ort.InferenceSession> {
-  if (session) return session;
+async function load({ id, modelUrl, cpu }: DetectRequest): Promise<Engine> {
+  if (engine) return engine;
   const model = await fetchModel(id, modelUrl);
-  backend = !cpu && (await hasGpu()) ? 'webgpu' : 'wasm';
-  try {
-    session = await createSession(model, backend);
-  } catch (e) {
-    if (backend === 'wasm') throw e;
-    backend = 'wasm';
-    session = await createSession(model, backend);
+  if (!cpu) {
+    engine = await gpuEngine(model).catch((e) => {
+      console.warn('La gráfica ha fallado al prepararse.', e);
+      throw new GpuLost();
+    });
   }
-  post({ id, type: 'ready', backend });
-  return session;
+  engine ??= await cpuEngine(model);
+  post({ id, type: 'ready', backend: engine.backend });
+  return engine;
 }
 
-async function infer(model: ort.InferenceSession, input: Float32Array): Promise<{ data: Float32Array; side: number }> {
+async function infer(model: Engine, input: Float32Array): Promise<Float32Array> {
   try {
-    const { water } = await model.run({ image: new ort.Tensor('float32', input, [1, TILE, TILE, 3]) });
-    const data = (await water.getData()) as Float32Array;
-    water.dispose();
-    if (!data.every(Number.isFinite)) throw new Error('Resultado no válido del modelo.');
-    return { data, side: water.dims[1] };
+    const logits = await model.run(input);
+    if (!logits.every(Number.isFinite)) throw new Error('Resultado no válido del modelo.');
+    return logits;
   } catch (e) {
-    if (backend === 'webgpu') throw new GpuLost();
+    if (model.backend === 'webgpu') throw new GpuLost();
     throw e;
   }
 }
 
-async function analyse(request: DetectRequest, model: ort.InferenceSession): Promise<Omit<Detection, 'saved'>> {
+async function analyse(request: DetectRequest, model: Engine): Promise<Omit<Detection, 'saved'>> {
   const { rgba, w, h, fullW, fullH, view } = await decodeWork(request.file, request.side);
   const xs = tileStarts(view.w);
   const ys = tileStarts(view.h);
@@ -105,11 +81,10 @@ async function analyse(request: DetectRequest, model: ort.InferenceSession): Pro
   const whole = await look((input) => wholeTile(view.rgba, view.w, view.h, input));
   for (const y of ys) {
     for (const x of xs) {
-      const { data, side } = await look((input) => cutTile(view.rgba, view.w, view.h, x, y, input));
-      blend.add(data, side, x, y);
+      blend.add(await look((input) => cutTile(view.rgba, view.w, view.h, x, y, input)), TILE / 2, x, y);
     }
   }
-  const water = withOverview(blend.result(), blend.w, blend.h, whole.data, whole.side);
+  const water = withOverview(blend.result(), blend.w, blend.h, whole, TILE / 2);
   const prob = compact(refineProbability(water, blend.w, blend.h, rgba, w, h));
   return { prob: await deflate(prob), w, h, fullW, fullH, doubt: doubtful(water, blend.w, blend.h) };
 }
@@ -120,10 +95,11 @@ async function detect(request: DetectRequest): Promise<void> {
     const key = await photoKey(file, `${modelUrl.split('/').pop()}/${side}`);
     const saved = await recall(key);
     if (saved) return post({ id, type: 'done', ...saved, prob: new Blob([saved.prob]), saved: true });
-    let model: ort.InferenceSession;
+    let model: Engine;
     try {
       model = await load(request);
     } catch (e) {
+      if (e instanceof GpuLost) throw e;
       return post({ id, type: 'error', message: e instanceof Error ? e.message : String(e), fatal: true });
     }
     const result = await analyse(request, model);

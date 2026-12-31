@@ -6,6 +6,10 @@ Entrada `image`: 1 × 504 × 504 × 3, RGB de 0 a 255. Salida `water`: 1 × 252 
 logits (positivo = agua). Los pesos se guardan en 8 bits con un DequantizeLinear por
 tensor, que ONNX Runtime resuelve una sola vez al cargar: el archivo ocupa la cuarta
 parte y el cálculo sigue haciéndose en coma flotante.
+
+Con la gráfica, la aplicación no usa el grafo: lee los pesos por su nombre y los calcula
+con sus propios programas (src/engine-gpu.ts). Los metadatos llevan la respuesta a una
+imagen de prueba, para que compruebe que la gráfica da el resultado correcto.
 """
 import os
 import sys
@@ -17,7 +21,6 @@ import onnx
 import onnxruntime
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 from onnx import helper, numpy_helper
 
 from red import PATCH, Agua
@@ -46,10 +49,40 @@ def fuse_batchnorm(model):
             m[1] = nn.Identity()
 
 
+def rename_weights(graph):
+    """Nombres de PyTorch para todos los pesos: torch.onnx.export los pierde en las capas lineales."""
+    layers = (f'vit.blocks.{b}.{layer}.weight' for b in range(12) for layer in ('qkv', 'proj', 'fc1', 'fc2'))
+    weights = {t.name for t in graph.initializer}
+    names = {n.input[1]: next(layers) for n in graph.node if n.op_type == 'MatMul' and n.input[1] in weights}
+    assert next(layers, None) is None, 'faltan capas lineales'
+    for t in graph.initializer:
+        if t.name.startswith('onnx::Expand'):
+            names[t.name] = 'vit.start'
+        names.setdefault(t.name, t.name.removeprefix('model.').replace('fixed', 'vit.positions'))
+        t.name = names[t.name]
+    for n in graph.node:
+        for i, name in enumerate(n.input):
+            n.input[i] = names.get(name, name)
+
+
+def test_image():
+    """Agua oscura con olas suaves a la izquierda y tierra con «tejados» a la derecha.
+
+    src/engine-gpu.ts la genera igual."""
+    y, x = np.mgrid[0:SIDE, 0:SIDE].astype(np.float64)
+    wave = 6 * np.sin(x / 9 + y / 23)
+    roof = (np.floor(x / 42) + np.floor(y / 36)) % 2 * 110
+    grain = (x * 7 + y * 13) % 29
+    water = np.stack([44 + wave, 58 + wave, 62 + wave], -1)
+    land = np.stack([96 + roof + grain, 84 + roof * 0.6 + grain, 60 + roof * 0.5 + grain], -1)
+    return np.where((x < 230 + 30 * np.sin(y / 50))[..., None], water, land).astype(np.float32)[None]
+
+
 def quantize_weights(source, target, min_size=4096):
     """Pesos en int8 por canal, con vuelta a coma flotante dentro del propio modelo."""
     model = onnx.load(source)
     graph = model.graph
+    rename_weights(graph)
     users = defaultdict(list)
     for node in graph.node:
         for name in node.input:
@@ -86,20 +119,24 @@ def main(weights, target):
     model.eval()
     fuse_batchnorm(model)
     wrapped = Exportable(model).eval()
-    # Manchas de color suaves: con ruido puro la red daría respuestas que no se ven en una foto.
-    spots = F.interpolate(torch.rand(1, 3, 12, 12), size=(SIDE, SIDE), mode='bicubic').clamp(0, 1)
-    image = spots.permute(0, 2, 3, 1).contiguous() * 255
+    image = test_image()
     with tempfile.TemporaryDirectory() as folder:
         full = os.path.join(folder, 'agua.onnx')
-        torch.onnx.export(wrapped, (image,), full, input_names=['image'], output_names=['water'],
+        torch.onnx.export(wrapped, (torch.from_numpy(image),), full, input_names=['image'], output_names=['water'],
                           opset_version=17, dynamo=False)
         quantize_weights(full, target)
+    options = onnxruntime.SessionOptions()
+    options.add_session_config_entry('session.disable_quant_qdq', '1')  # como en la aplicación: sin atajos en 8 bits
+    session = onnxruntime.InferenceSession(target, options, providers=['CPUExecutionProvider'])
+    got = session.run(None, {'image': image})[0]
     with torch.no_grad():
-        expected = wrapped(image).numpy()
-    session = onnxruntime.InferenceSession(target, providers=['CPUExecutionProvider'])
-    got = session.run(None, {'image': image.numpy()})[0]
-    # En logits: por debajo de 1 no cambia la máscara más que en algún píxel del borde.
-    print(f'{target}: {os.path.getsize(target) / 1e6:.1f} MB, diferencia media {np.abs(got - expected).mean():.2f} en logits')
+        expected = wrapped(torch.from_numpy(image)).numpy()
+    # Una muestra de la respuesta, en una rejilla de 16 × 16, para que la aplicación compruebe la gráfica.
+    done = onnx.load(target)
+    helper.set_model_props(done, {'prueba': ' '.join(f'{v:.3f}' for v in got[0, 7::16, 7::16].ravel())})
+    onnx.save(done, target)
+    print(f'{target}: {os.path.getsize(target) / 1e6:.1f} MB; en la imagen de prueba, {100 * (got > 0).mean():.0f} % de agua '
+          f'y diferencia media con PyTorch de {np.abs(got - expected).mean():.3f} en logits')
 
 
 if __name__ == '__main__':

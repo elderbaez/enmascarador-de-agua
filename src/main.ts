@@ -1,5 +1,4 @@
 import { EDIT_LAND, EDIT_NONE, EDIT_WATER, workSize, type MaskParams } from './core/mask';
-import { hasGpu } from './core/gpu';
 import { DetectError, Detector } from './detector';
 import { MaskFiles } from './masks';
 import { MediaPool } from './pool';
@@ -324,7 +323,7 @@ function showDetail(): void {
   press('detail', detail);
   $('detail-note').textContent =
     detector.backend === 'wasm'
-      ? 'Este navegador no usa la gráfica para el cálculo y tardará bastante más. Con el modo rápido se reduce casi a la mitad.'
+      ? 'El cálculo va por el procesador, sin la gráfica, y tardará bastante más. Con el modo rápido se reduce casi a la mitad.'
       : detail === 'maximo'
         ? 'Recomendado. Distingue pasos estrechos entre casas y orillas complicadas.'
         : 'Tarda casi la mitad y pierde algo de precisión en los detalles más finos.';
@@ -477,11 +476,12 @@ window.addEventListener('blur', () => { editor.peek = false; editor.setSpace(fal
 window.addEventListener('beforeunload', (e) => { if (unsaved) e.preventDefault(); });
 
 /**
- * Sin WebGPU la detección va por CPU, y solo puede usar varios hilos si la
- * página está aislada. Se consigue con un service worker y una recarga.
+ * Cuando la detección va por el procesador, solo puede usar varios hilos si la
+ * página está aislada. Se consigue con un service worker y una recarga. Se hace
+ * siempre, porque hasta que se prueba no se sabe si la gráfica va a servir.
  */
 async function enableThreads(): Promise<void> {
-  if (!import.meta.env.PROD || crossOriginIsolated || !navigator.serviceWorker || (await hasGpu())) return;
+  if (!import.meta.env.PROD || crossOriginIsolated || !navigator.serviceWorker) return;
   await navigator.serviceWorker.register(new URL('sw.js', document.baseURI));
   await navigator.serviceWorker.ready;
   // Una sola recarga por sesión, y nunca si ya se han añadido fotos.
