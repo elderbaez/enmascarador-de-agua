@@ -1,6 +1,7 @@
-import { EDIT_LAND, EDIT_NONE, EDIT_WATER, workSize, type MaskParams } from './core/mask';
+import { EDIT_LAND, EDIT_NONE, EDIT_WATER, WORK_MAX, workSize, type MaskParams } from './core/mask';
 import { hasGpu } from './core/gpu';
-import type { DetectRequest, DetectResponse } from './core/messages';
+import { DetectError, Detector } from './detector';
+import { MaskFiles } from './masks';
 import { MediaPool } from './pool';
 import { DEFAULT_PARAMS, hasMask, sourceOf, type Photo } from './state';
 import { $, onPress, plural, press, toast } from './ui/dom';
@@ -8,15 +9,24 @@ import { Editor, type Tool, type View } from './ui/editor';
 import { setupExport } from './ui/export';
 import { fromDrop, fromInput, sortIncoming, type Incoming } from './ui/files';
 import { formatPercent, PhotoList } from './ui/list';
+import { canKeepAwake, keepAwake } from './wake';
 
-type Quality = 'preciso' | 'rapido';
+/** Lado mayor con el que el modelo ve la foto: a más detalle, más teselas que analizar. */
+const DETAIL = { maximo: WORK_MAX, rapido: 1344 };
 
 const photos: Photo[] = [];
 const params: MaskParams = { ...DEFAULT_PARAMS };
 const pool = new MediaPool();
-let quality: Quality = 'preciso';
+const files = new MaskFiles(pool);
+let detail: keyof typeof DETAIL = 'maximo';
 let nextId = 1;
 let unsaved = false;
+/** Fotos a las que se aplicará el botón de detectar. */
+let pending: Photo[] = [];
+
+const TITLE = document.title;
+/** Fracción de la foto sin una respuesta clara a partir de la cual se avisa. */
+const MAX_DOUBT = 0.01;
 
 // ------------------------------------------------------------------ editor
 
@@ -72,11 +82,13 @@ function add(incoming: Incoming[]): void {
   const signature = (f: File, dir: string) => `${dir}/${f.name}/${f.size}/${f.lastModified}`;
   const known = new Set(photos.map((p) => signature(p.file, p.dir)));
   const fresh = found.filter((i) => !known.has(signature(i.file, i.dir)));
+  const added: Photo[] = [];
   for (const { file, dir } of fresh) {
     const p: Photo = {
       id: nextId++, file, name: file.name, dir, status: 'new', error: null,
-      fullW: 0, fullH: 0, w: 0, h: 0, prob: null, edits: null, coverage: null, thumb: null,
+      fullW: 0, fullH: 0, w: 0, h: 0, prob: null, side: 0, doubtful: false, edits: null, coverage: null, thumb: null,
     };
+    added.push(p);
     photos.push(p);
     list.add(p);
     pool.run({ kind: 'thumb', file }).then(
@@ -99,7 +111,7 @@ function add(incoming: Incoming[]): void {
     delete $('layout').dataset.empty;
     void show(photos[0]);
   }
-  refreshButtons();
+  enqueue(added);
 }
 
 function fail(p: Photo, message: string): void {
@@ -113,6 +125,7 @@ function remove(p: Photo): void {
   const i = photos.indexOf(p);
   if (i < 0 || (p.edits && !confirm(`¿Quitar ${p.name}? Se perderán sus retoques.`))) return;
   photos.splice(i, 1);
+  files.drop(p);
   list.remove(p);
   p.thumb?.close();
   if (editor.photo === p) void show(photos[i] ?? photos[i - 1] ?? null);
@@ -124,6 +137,11 @@ function remove(p: Photo): void {
 }
 
 // -------------------------------------------------- miniaturas con máscara
+
+/** Genera ya el archivo de la máscara, para que la descarga final sea inmediata. */
+function prepareFile(p: Photo): void {
+  files.get(p, params, exporter.inverted()).catch(() => {}); // si falla, se verá al exportar
+}
 
 /** Versión de la última vista previa pedida para cada foto; las anteriores se descartan. */
 const previewVersion = new Map<number, number>();
@@ -153,149 +171,160 @@ function paramsChanged(): void {
 
 // --------------------------------------------------------------- detección
 
-const detector = new Worker(new URL('./detect.worker.ts', import.meta.url), { type: 'module' });
 const queue: Photo[] = [];
 let running: Photo | null = null;
-let batch = { total: 0, done: 0, failed: 0, started: 0 };
-let backend: 'webgpu' | 'wasm' | null = null;
+const batch = { done: 0, failed: 0, /** Segundos por foto, media móvil. */ pace: 0, timed: 0 };
+
+const detector = new Detector({
+  download(loaded, total) {
+    const mb = (n: number) => Math.round(n / 1e6);
+    progress(total ? loaded / total : 0, `Descargando el modelo: ${mb(loaded)}${total ? ` de ${mb(total)}` : ''} MB`);
+  },
+  ready() {
+    showDetail();
+    showBatch(0);
+  },
+  tile: showBatch,
+});
 
 function enqueue(targets: Photo[]): void {
-  if (!targets.length) return;
   $('detect-error').hidden = true;
-  if (!running) batch = { total: 0, done: 0, failed: 0, started: 0 };
   for (const p of targets) {
     p.status = 'queued';
     p.error = null;
     queue.push(p);
     list.update(p);
   }
-  batch.total += targets.length;
-  $('progress').hidden = false;
-  $('progress-text').textContent = 'Preparando…';
-  $<HTMLProgressElement>('progress-bar').value = 0;
-  next();
+  if (!running && queue.length) void work();
+  refreshButtons();
 }
 
-function next(): void {
-  if (running) return;
-  let p = queue.shift();
-  while (p && !photos.includes(p)) {
-    batch.total--;
-    p = queue.shift();
-  }
-  if (!p) {
-    $('progress').hidden = true;
-    if (batch.done && batch.total > 1) {
-      toast(`${plural(batch.done, 'foto analizada', 'fotos analizadas')}${batch.failed ? `, ${batch.failed} con error` : ''}. Revisa las miniaturas antes de exportar.`);
+/** Analiza la cola foto a foto. Se le pueden añadir fotos mientras trabaja. */
+async function work(): Promise<void> {
+  Object.assign(batch, { done: 0, failed: 0, pace: 0, timed: 0 });
+  keepAwake(true);
+  progress(0, 'Preparando…');
+  for (let p = queue.shift(); p; p = queue.shift()) {
+    // Mientras esperaba se ha quitado de la lista, o no se ha podido abrir.
+    if (!photos.includes(p) || p.status !== 'queued') continue;
+    running = p;
+    p.status = 'running';
+    list.update(p);
+    refreshButtons();
+    showBatch(0);
+    const side = DETAIL[detail];
+    const start = performance.now();
+    try {
+      const { saved, doubt, prob, w, h, fullW, fullH } = await detector.run(p.file, side);
+      Object.assign(p, { prob, w, h, fullW, fullH, side, status: 'done', doubtful: doubt > MAX_DOUBT, coverage: null });
+      batch.done++;
+      unsaved = true;
+      if (!saved) {
+        const seconds = (performance.now() - start) / 1000;
+        // La primera incluye la preparación del modelo: se olvida en cuanto hay otra.
+        batch.pace = ++batch.timed > 2 ? batch.pace * 0.8 + seconds * 0.2 : seconds;
+      }
+      if (photos.includes(p)) {
+        if (editor.photo === p) void editor.reloadDetection();
+        refreshPreview(p);
+        prepareFile(p);
+      }
+    } catch (e) {
+      const { message, fatal } = e as DetectError;
+      if (fatal) {
+        p.status = p.prob ? 'done' : 'new';
+        stopQueue();
+        $('detect-error').hidden = false;
+        $('detect-error').textContent = `No se ha podido iniciar la detección. ${message} Comprueba la conexión y vuelve a intentarlo.`;
+      } else {
+        batch.failed++;
+        p.status = 'error';
+        p.error = message;
+      }
     }
-    return refreshButtons();
+    list.update(p);
   }
-  running = p;
-  p.status = 'running';
-  list.update(p);
-  const request: DetectRequest = { id: p.id, file: p.file, modelUrl: new URL(`models/agua-${quality}.onnx`, document.baseURI).href };
-  detector.postMessage(request);
+  running = null;
+  keepAwake(false);
+  document.title = TITLE;
+  $('progress').hidden = true;
   refreshButtons();
+  const failed = photos.filter((p) => p.status === 'error').length;
+  if (batch.done > 1) toast(`${plural(batch.done, 'foto analizada', 'fotos analizadas')}${failed ? `, ${failed} con error` : ''}.`);
 }
 
 function stopQueue(): void {
   for (const p of queue.splice(0)) {
+    if (p.status !== 'queued') continue;
     p.status = p.prob ? 'done' : 'new';
     list.update(p);
   }
 }
 
-function showProgress(): void {
+/** Avance del lote; `part` es la fracción ya analizada de la foto en curso. */
+function showBatch(part: number): void {
+  if (!running) return;
   const finished = batch.done + batch.failed;
-  $<HTMLProgressElement>('progress-bar').value = finished / batch.total;
-  let text = `${finished} de ${batch.total}`;
-  // La primera foto incluye la preparación del modelo, así que no cuenta para estimar.
-  if (finished > 1) {
-    const seconds = ((performance.now() - batch.started) / (finished - 1)) * (batch.total - finished) / 1000;
-    if (seconds > 5) text += seconds < 90 ? ` · quedan ${Math.round(seconds)} s` : ` · quedan ${Math.round(seconds / 60)} min`;
-  } else batch.started = performance.now();
-  $('progress-text').textContent = text;
+  const total = finished + 1 + queue.length;
+  let text = total > 1 ? `Foto ${finished + 1} de ${total}` : 'Analizando la foto';
+  const seconds = batch.pace * (total - finished - part);
+  if (finished && seconds > 5) text += ` · ${duration(seconds)}`;
+  progress((finished + part) / total, text);
+  document.title = `${finished}/${total} · ${TITLE}`;
 }
 
-detector.onmessage = (e: MessageEvent<DetectResponse>) => {
-  const m = e.data;
-  const p = running;
-  if (!p || m.id !== p.id) return;
-  switch (m.type) {
-    case 'download': {
-      const mb = (n: number) => Math.round(n / 1e6);
-      $<HTMLProgressElement>('progress-bar').value = m.total ? m.loaded / m.total : 0;
-      $('progress-text').textContent = `Descargando modelo: ${mb(m.loaded)}${m.total ? ` de ${mb(m.total)}` : ''} MB`;
-      return;
-    }
-    case 'ready':
-      backend = m.backend;
-      showQuality();
-      $('progress-text').textContent = 'Analizando la primera foto…';
-      return;
-    case 'done':
-      Object.assign(p, { prob: m.prob, fullW: m.fullW, fullH: m.fullH, w: m.w, h: m.h, status: 'done', coverage: null });
-      batch.done++;
-      unsaved = true;
-      if (editor.photo === p) void editor.reloadDetection();
-      refreshPreview(p);
-      break;
-    case 'error':
-      if (m.fatal) {
-        p.status = p.prob ? 'done' : 'new';
-        stopQueue();
-        detectorFailed(m.message);
-      } else {
-        batch.failed++;
-        p.status = 'error';
-        p.error = m.message;
-      }
-  }
-  running = null;
-  list.update(p);
-  if (batch.total) showProgress();
-  next();
-};
-detector.onerror = (e) => {
-  if (running) running.status = running.prob ? 'done' : 'new';
-  if (running) list.update(running);
-  running = null;
-  stopQueue();
-  detectorFailed(e.message);
-  next();
-};
+function duration(seconds: number): string {
+  if (seconds < 90) return `quedan ${Math.round(seconds)} s`;
+  const minutes = Math.round(seconds / 60);
+  return minutes < 90 ? `quedan ${minutes} min` : `quedan ${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
 
-function detectorFailed(message: string): void {
-  $('detect-error').hidden = false;
-  $('detect-error').textContent = `No se ha podido iniciar la detección. ${message || ''} Puedes marcar el agua a mano con la varita.`;
+function progress(value: number, text: string): void {
+  $('progress').hidden = false;
+  $<HTMLProgressElement>('progress-bar').value = value;
+  $('progress-text').textContent = text;
 }
 
 // ---------------------------------------------------------------- controles
 
 function refreshButtons(): void {
-  const usable = photos.filter((p) => p.status !== 'error');
-  const pending = usable.filter((p) => p.status === 'new');
+  const isNew = photos.filter((p) => p.status === 'new');
+  const failed = photos.filter((p) => p.status === 'error');
+  const other = photos.filter((p) => p.status === 'done' && p.side !== DETAIL[detail]);
+  const ready = photos.filter(hasMask);
+  const doubtful = ready.filter((p) => p.doubtful && !p.edits);
+
+  pending = isNew.length ? isNew : other.length ? other : failed;
   const detect = $<HTMLButtonElement>('detect');
-  detect.disabled = !!running || !usable.length;
-  detect.classList.toggle('primary', pending.length > 0);
-  detect.textContent = pending.length
-    ? `Detectar agua en ${plural(pending.length, 'foto', 'fotos')}`
-    : `Repetir en ${plural(usable.length, 'foto', 'fotos')}`;
+  detect.hidden = !!running || !pending.length;
+  detect.classList.toggle('primary', pending === isNew);
+  detect.textContent =
+    pending === isNew ? `Detectar agua en ${plural(isNew.length, 'foto', 'fotos')}`
+    : pending === other ? `Repetir con ${detail === 'maximo' ? 'el máximo detalle' : 'el modo rápido'}`
+    : `Reintentar ${plural(failed.length, 'foto con error', 'fotos con error')}`;
+
+  $('finish').hidden = !!running || !ready.length || isNew.length > 0;
+  $('finish').textContent = `Descargar ${plural(ready.length, 'máscara', 'máscaras')}…`;
+  $('job-note').textContent = running
+    ? `Puedes dejarlo trabajando: no hace falta hacer nada más. ${canKeepAwake() ? 'La pantalla no se apagará, pero m' : 'Evita que se apague la pantalla y m'}antén esta página a la vista, porque al cambiar de aplicación se pausa.`
+    : doubtful.length ? `${plural(doubtful.length, 'foto tiene zonas dudosas', 'fotos tienen zonas dudosas')}. Están señaladas en la lista por si quieres mirarlas.`
+    : '';
+
   const p = editor.photo;
   const openable = !!p && p.fullW > 0;
-  $<HTMLButtonElement>('detect-one').disabled = !openable || p.status === 'queued' || p.status === 'running';
   $<HTMLButtonElement>('no-water').disabled = !openable;
   $<HTMLButtonElement>('clear-edits').disabled = !p?.edits;
-  $<HTMLButtonElement>('open-export').disabled = !photos.some(hasMask);
+  $<HTMLButtonElement>('open-export').disabled = !ready.length;
 }
 
-function showQuality(): void {
-  press('quality', quality);
-  const speed = backend === 'wasm' && quality === 'preciso' ? ' Este navegador no usa la gráfica, así que tardará varios segundos por foto.' : '';
-  $('quality-note').textContent =
-    (quality === 'preciso'
-      ? 'Recomendada. La primera vez descarga un modelo de 42 MB.'
-      : 'Más ligera (3 MB), pero falla más con agua turbia o poco contrastada.') + speed;
+function showDetail(): void {
+  press('detail', detail);
+  $('detail-note').textContent =
+    detector.backend === 'wasm'
+      ? 'Este navegador no usa la gráfica para el cálculo y tardará bastante más. Con el modo rápido se reduce a menos de la mitad.'
+      : detail === 'maximo'
+        ? 'Recomendado. Distingue pasos estrechos entre casas y orillas complicadas.'
+        : 'Tarda menos de la mitad, pero pierde los detalles más finos.';
 }
 
 const areaFraction = (step: number) => (step / 20) ** 2 * 0.05;
@@ -360,20 +389,14 @@ function nudge(sign: number): void {
   (id === 'brush' ? setBrush : setTolerance)(el.valueAsNumber);
 }
 
-onPress('quality', (q) => { quality = q as Quality; showQuality(); });
+onPress('detail', (d) => { detail = d as typeof detail; showDetail(); refreshButtons(); });
 onPress('mode', setMode);
 onPress('tool', (t) => setTool(t as Tool));
 onPress('view', (v) => setView(v as View));
-$('detect').onclick = () => {
-  const usable = photos.filter((p) => p.status !== 'error');
-  const pending = usable.filter((p) => p.status === 'new');
-  enqueue(pending.length ? pending : usable);
-};
-$('detect-one').onclick = () => editor.photo && enqueue([editor.photo]);
+$('detect').onclick = () => enqueue(pending);
 $('cancel').onclick = () => {
-  batch.total -= queue.length;
   stopQueue();
-  $('progress-text').textContent = 'Terminando la foto en curso…';
+  showBatch(0);
   refreshButtons();
 };
 $('undo').onclick = () => editor.undo();
@@ -384,7 +407,9 @@ $('close-polygon').onclick = () => editor.closePolygon();
 $('zoom-in').onclick = () => editor.zoomAt(1.4);
 $('zoom-out').onclick = () => editor.zoomAt(1 / 1.4);
 $('zoom-fit').onclick = () => editor.fit();
-$('open-export').onclick = setupExport({ pool, photos: () => photos, params: () => params, done: () => (unsaved = false) });
+
+const exporter = setupExport({ pool, files, photos: () => photos, params: () => params, done: () => (unsaved = false) });
+$('open-export').onclick = $('finish').onclick = exporter.open;
 
 // ------------------------------------------------------------------ entrada
 
@@ -465,6 +490,6 @@ enableThreads().catch(() => {}); // sin hilos funciona igual, solo que más desp
 
 setTool('wand');
 showParams();
-showQuality();
+showDetail();
 refreshButtons();
 editor.setParams(params);

@@ -1,14 +1,28 @@
-import { workSize } from './mask';
+import { WORK_MAX, workSize } from './mask';
 
-/** Decodifica la foto (ya enderezada según EXIF) y la reduce a la resolución de trabajo. */
-export async function decodeWork(file: Blob): Promise<{ rgba: Uint8ClampedArray; w: number; h: number; fullW: number; fullH: number }> {
+export interface Picture {
+  rgba: Uint8ClampedArray;
+  w: number;
+  h: number;
+}
+
+/**
+ * Decodifica la foto (ya enderezada según EXIF) y la reduce a la resolución de
+ * trabajo y, si es distinta, a la que verá el modelo (`side` píxeles de lado mayor).
+ */
+export async function decodeWork(file: Blob, side: number): Promise<Picture & { fullW: number; fullH: number; view: Picture }> {
   const bitmap = await createImageBitmap(file);
   const { width: fullW, height: fullH } = bitmap;
-  const { w, h } = workSize(fullW, fullH);
-  const ctx = context(w, h);
-  ctx.drawImage(bitmap, 0, 0, w, h);
+  const reduce = (max: number): Picture => {
+    const { w, h } = workSize(fullW, fullH, max);
+    const ctx = context(w, h);
+    ctx.drawImage(bitmap, 0, 0, w, h);
+    return { rgba: ctx.getImageData(0, 0, w, h).data, w, h };
+  };
+  const work = reduce(WORK_MAX);
+  const view = side === WORK_MAX ? work : reduce(side);
   bitmap.close();
-  return { rgba: ctx.getImageData(0, 0, w, h).data, w, h, fullW, fullH };
+  return { ...work, fullW, fullH, view };
 }
 
 export function context(w: number, h: number): OffscreenCanvasRenderingContext2D {
@@ -37,7 +51,7 @@ export function largeContext(w: number, h: number): OffscreenCanvasRenderingCont
   return ctx;
 }
 
-/** Los mapas de probabilidad ocupan ~2 MB por foto; comprimidos, unas decenas de KB. */
+/** Los mapas de probabilidad ocupan ~3 MB por foto; comprimidos, unas decenas de KB. */
 export async function deflate(data: Uint8Array<ArrayBuffer>): Promise<Blob> {
   return new Response(new Blob([data]).stream().pipeThrough(new CompressionStream('deflate'))).blob();
 }

@@ -17,6 +17,10 @@ export interface Photo {
   w: number;
   h: number;
   prob: Blob | null;
+  /** Nivel de detalle con el que se calculó `prob`. */
+  side: number;
+  /** El modelo no lo tenía claro en una parte de la foto: conviene mirarla. */
+  doubtful: boolean;
   edits: Uint32Array | null;
   /** Fracción de agua; null mientras no se ha calculado. */
   coverage: number | null;
@@ -34,5 +38,6 @@ export const sourceOf = (p: Photo, params: MaskParams): MaskSource => ({
   w: p.w,
   h: p.h,
   fullW: p.fullW,
+  fullH: p.fullH,
   params: { ...params },
 });

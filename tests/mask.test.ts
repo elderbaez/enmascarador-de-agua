@@ -12,7 +12,7 @@ const show = (m: Uint8Array, w: number) => Array.from({ length: m.length / w }, 
 
 describe('máscara', () => {
   it('reduce a la resolución de trabajo sin ampliar fotos pequeñas', () => {
-    expect(workSize(5280, 3956)).toEqual({ w: 1600, h: 1199 });
+    expect(workSize(5280, 3956)).toEqual({ w: 2016, h: 1510 });
     expect(workSize(800, 600)).toEqual({ w: 800, h: 600 });
   });
 

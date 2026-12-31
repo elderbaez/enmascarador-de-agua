@@ -1,7 +1,7 @@
 /**
- * El modelo da un mapa de probabilidad de ~129 px de lado. Este filtro guiado
- * por el color de la foto (He et al., "Guided Image Filtering", variante
- * rápida) lo amplía a la resolución de trabajo pegando el borde a la orilla.
+ * El modelo da la probabilidad a la mitad de la resolución a la que mira. Este
+ * filtro guiado por el color de la foto (He et al., "Guided Image Filtering",
+ * variante rápida) la amplía a la de trabajo pegando el borde a la orilla.
  */
 const SUB = 4;
 const RADIUS = 6;
@@ -14,12 +14,12 @@ export function refineProbability(
   rgba: Uint8ClampedArray,
   w: number,
   h: number,
-): Uint8Array {
+): Uint8Array<ArrayBuffer> {
   const lw = Math.max(2, Math.round(w / SUB));
   const lh = Math.max(2, Math.round(h / SUB));
   const n = lw * lh;
   const [r, g, b] = downsample(rgba, w, h, lw, lh);
-  const p = resizeAligned(prob, pw, ph, lw, lh);
+  const p = resize(prob, pw, ph, lw, lh);
 
   const box = (a: Float32Array) => boxMean(a, lw, lh, RADIUS);
   const mul = (a: Float32Array, c: Float32Array) => {
@@ -69,7 +69,7 @@ export function refineProbability(
 }
 
 /** Media por bloques de la foto, con cada canal en 0..1. */
-function downsample(rgba: Uint8ClampedArray, w: number, h: number, lw: number, lh: number): Float32Array[] {
+export function downsample(rgba: Uint8ClampedArray, w: number, h: number, lw: number, lh: number): Float32Array[] {
   const n = lw * lh;
   const out = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
   const count = new Float32Array(n);
@@ -88,14 +88,14 @@ function downsample(rgba: Uint8ClampedArray, w: number, h: number, lw: number, l
   return out;
 }
 
-/** Interpolación bilineal con las esquinas alineadas, como hace el propio modelo. */
-export function resizeAligned(src: Float32Array, sw: number, sh: number, w: number, h: number): Float32Array {
+/** Interpolación bilineal. */
+export function resize(src: Float32Array, sw: number, sh: number, w: number, h: number): Float32Array {
   const out = new Float32Array(w * h);
   for (let y = 0; y < h; y++) {
-    const v = h > 1 ? (y * (sh - 1)) / (h - 1) : 0;
+    const v = Math.min(sh - 1, Math.max(0, ((y + 0.5) * sh) / h - 0.5));
     const y0 = Math.floor(v), y1 = Math.min(sh - 1, y0 + 1), fy = v - y0;
     for (let x = 0; x < w; x++) {
-      const u = w > 1 ? (x * (sw - 1)) / (w - 1) : 0;
+      const u = Math.min(sw - 1, Math.max(0, ((x + 0.5) * sw) / w - 0.5));
       const x0 = Math.floor(u), x1 = Math.min(sw - 1, x0 + 1), fx = u - x0;
       out[y * w + x] =
         (src[y0 * sw + x0] * (1 - fx) + src[y0 * sw + x1] * fx) * (1 - fy) +
@@ -130,4 +130,24 @@ export function boxMean(src: Float32Array, w: number, h: number, r: number): Flo
     }
   }
   return out;
+}
+
+/**
+ * Fracción de la foto en la que el modelo no se decide. En las orillas siempre
+ * hay una franja estrecha de duda; solo cuentan las zonas más anchas que eso.
+ */
+export function doubtful(prob: Uint8Array, w: number, h: number): number {
+  const CELL = 16;
+  const cols = Math.floor(w / CELL), rows = Math.floor(h / CELL);
+  let cells = 0;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      let n = 0;
+      for (let y = r * CELL; y < (r + 1) * CELL; y++) {
+        for (let i = y * w + c * CELL, end = i + CELL; i < end; i++) if (prob[i] > 50 && prob[i] < 205) n++;
+      }
+      if (n > CELL * CELL * 0.8) cells++;
+    }
+  }
+  return cells / Math.max(1, cols * rows);
 }

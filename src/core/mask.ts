@@ -7,7 +7,7 @@
  */
 
 /** Lado mayor de la resolución de trabajo, en píxeles. */
-export const WORK_MAX = 1600;
+export const WORK_MAX = 2016;
 
 export const EDIT_NONE = 0;
 export const EDIT_WATER = 1;
@@ -22,8 +22,8 @@ export interface MaskParams {
   minArea: number;
 }
 
-export function workSize(width: number, height: number): { w: number; h: number } {
-  const k = Math.min(1, WORK_MAX / Math.max(width, height));
+export function workSize(width: number, height: number, max = WORK_MAX): { w: number; h: number } {
+  const k = Math.min(1, max / Math.max(width, height));
   return { w: Math.max(1, Math.round(width * k)), h: Math.max(1, Math.round(height * k)) };
 }
 

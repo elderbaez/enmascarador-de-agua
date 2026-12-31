@@ -1,13 +1,23 @@
-# Origen de los modelos
+# Origen del modelo
 
-`agua-preciso.onnx` y `agua-rapido.onnx` son versiones modificadas de los modelos
-DeepLabv3+ (Xception-65 y MobileNetV2) entrenados con ADE20K que publican los autores de
-[TensorFlow Models](https://github.com/tensorflow/models/tree/master/research/deeplab),
-bajo licencia Apache 2.0 (ver `LICENSE`).
+`agua-2.onnx` es un detector de agua hecho para esta aplicación. El proceso completo está
+en `scripts/modelo/`.
 
-Modificaciones: conversión a ONNX, entrada de tamaño variable, salida reducida a la
-probabilidad de agua y pesos en 8 bits. El proceso completo está en
-`scripts/convertir_modelo.py`.
+## Obras de terceros que incluye o de las que deriva
 
-Los modelos se entrenaron con imágenes de ADE20K, un conjunto de datos con sus propias
-condiciones de uso: https://groups.csail.mit.edu/vision/datasets/ADE20K/
+- **TIPS ViT-S/14** (*Text-Image Pretraining with Spatial awareness*, Google DeepMind):
+  codificador de partida, reentrenado aquí. https://github.com/google-deepmind/tips,
+  licencia Apache 2.0 (ver `LICENSE`) y materiales bajo CC BY 4.0. Modificaciones: ajuste
+  con las fotos de abajo, decodificador nuevo, conversión a ONNX y pesos en 8 bits.
+- **TIPSv2 ViT-L/14** y su cabecera de segmentación para ADE20K, de los mismos autores y
+  con la misma licencia: se usaron para etiquetar las fotos de entrenamiento. No se
+  distribuyen con la aplicación.
+
+## Fotos con las que se entrenó
+
+No se distribuye ninguna, ni aquí ni en el repositorio.
+
+- [LADI v2](https://registry.opendata.aws/ladi/) (MIT Lincoln Laboratory, CC BY 4.0).
+- [NOAA Emergency Response Imagery](https://registry.opendata.aws/noaa-eri/) (NOAA, uso libre).
+- [Open Images](https://storage.googleapis.com/openimages/web/index.html) (fotos CC BY 2.0 de sus autores en Flickr).
+- Cuatro fotos de dron propias del proyecto, marcadas a mano.

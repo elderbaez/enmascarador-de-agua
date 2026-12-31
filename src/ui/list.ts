@@ -59,6 +59,7 @@ export class PhotoList {
     const item = this.items.get(p.id);
     if (!item) return;
     item.li.dataset.status = p.status;
+    item.li.toggleAttribute('data-doubtful', isDoubtful(p));
     item.status.textContent = statusText(p);
     if (p.error) item.status.title = p.error;
   }
@@ -98,11 +99,13 @@ export class PhotoList {
   }
 }
 
+const isDoubtful = (p: Photo): boolean => p.status === 'done' && p.doubtful && !p.edits;
+
 function statusText(p: Photo): string {
   if (p.status === 'error') return 'No se pudo procesar';
   if (p.status === 'running') return 'Analizando…';
   if (p.status === 'queued') return 'En cola';
-  const edited = p.edits ? ' · retocada' : '';
+  const edited = p.edits ? ' · retocada' : isDoubtful(p) ? ' · dudosa' : '';
   if (p.prob || p.edits) {
     if (p.coverage === null) return 'Analizada';
     return (p.coverage < 0.0005 ? 'Sin agua' : `${formatPercent(p.coverage)} agua`) + edited;

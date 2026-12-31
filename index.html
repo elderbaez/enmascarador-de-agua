@@ -47,7 +47,7 @@
 
       <div class="empty" id="empty">
         <h2>Suelta aquí las fotos del vuelo</h2>
-        <p>El agua cambia de una foto a otra y confunde a la fotogrametría. Aquí la detectas, la corriges si hace falta y exportas una máscara por foto para que tu programa la ignore.</p>
+        <p>El agua cambia de una foto a otra y confunde a la fotogrametría. Añade el vuelo entero y déjalo trabajando: al terminar tendrás una máscara por foto para que tu programa la ignore.</p>
         <div class="empty-actions">
           <button id="empty-files" class="btn primary">Elegir fotos</button>
           <button id="empty-folder" class="btn">Elegir carpeta</button>
@@ -58,21 +58,22 @@
     </section>
 
     <aside class="panel" aria-label="Herramientas">
-      <section>
-        <h2>Detectar</h2>
-        <div class="seg wide" role="group" aria-label="Calidad de la detección">
-          <button data-quality="preciso" aria-pressed="true">Precisa</button>
-          <button data-quality="rapido" aria-pressed="false">Rápida</button>
-        </div>
-        <p class="note" id="quality-note"></p>
-        <button id="detect" class="btn primary wide">Detectar agua</button>
-        <button id="detect-one" class="btn wide">Solo esta foto</button>
+      <section id="job">
+        <h2>Detectar agua</h2>
         <div id="progress" class="progress" hidden>
           <progress id="progress-bar" max="1" value="0"></progress>
           <span id="progress-text" role="status"></span>
           <button id="cancel" class="link">Detener</button>
         </div>
+        <button id="finish" class="btn primary wide" hidden></button>
+        <button id="detect" class="btn primary wide" hidden></button>
+        <p class="note" id="job-note"></p>
         <p id="detect-error" class="error" role="alert" hidden></p>
+        <div class="seg wide" role="group" aria-label="Nivel de detalle">
+          <button data-detail="maximo" aria-pressed="true">Máximo detalle</button>
+          <button data-detail="rapido" aria-pressed="false">Rápido</button>
+        </div>
+        <p class="note" id="detail-note"></p>
       </section>
 
       <section>
@@ -88,8 +89,8 @@
         </label>
       </section>
 
-      <section id="retouch">
-        <h2>Retocar <small>esta foto</small></h2>
+      <details id="retouch">
+        <summary>Retocar a mano <small>solo si hace falta</small></summary>
         <div class="seg wide" role="group" aria-label="Qué se marca">
           <button data-mode="water" aria-pressed="true">Es agua</button>
           <button data-mode="land" aria-pressed="false">No es agua</button>
@@ -116,7 +117,7 @@
           <button id="no-water" class="btn">No hay agua</button>
           <button id="clear-edits" class="btn">Quitar retoques</button>
         </div>
-      </section>
+      </details>
 
       <details class="keys">
         <summary>Atajos de teclado</summary>
@@ -162,6 +163,10 @@
       <div id="export-progress" class="progress" hidden>
         <progress id="export-bar" max="1" value="0"></progress>
         <span id="export-text" role="status"></span>
+      </div>
+      <div id="export-ready" class="ready" hidden>
+        <span>ZIP preparado: <span id="export-size"></span></span>
+        <a id="export-link" class="btn primary">Guardar ZIP</a>
       </div>
       <div class="dialog-actions">
         <button value="cancel" class="btn" id="export-close">Cerrar</button>

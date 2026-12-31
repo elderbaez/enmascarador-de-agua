@@ -44,7 +44,7 @@ button:disabled { cursor: default; opacity: .45; }
 
 /* Lista de fotos */
 .strip { border-right: 1px solid var(--line); overflow-y: auto; background: var(--panel); }
-.strip ol { list-style: none; padding: 8px; display: grid; gap: 6px; }
+.strip ol { list-style: none; padding: 8px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .photo { position: relative; content-visibility: auto; contain-intrinsic-size: 190px 150px; }
 .photo > button.open { display: block; width: 100%; padding: 4px; text-align: left; background: none; border: 1px solid transparent; border-radius: var(--radius); }
 .photo > button.open:hover { background: var(--control); }
@@ -53,6 +53,7 @@ button:disabled { cursor: default; opacity: .45; }
 .photo .name { display: block; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
 .photo .status { display: block; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .photo[data-status="error"] .status { color: var(--danger); }
+.photo[data-doubtful] .status { color: var(--warn); }
 .photo .remove { position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; border: 0; border-radius: 4px; background: #000a; color: #fff; line-height: 1; opacity: 0; }
 .photo:hover .remove, .photo .remove:focus-visible { opacity: 1; }
 
@@ -79,8 +80,9 @@ button:disabled { cursor: default; opacity: .45; }
 /* Panel */
 .panel { border-left: 1px solid var(--line); background: var(--panel); overflow-y: auto; }
 .panel > * { padding: 14px; border-bottom: 1px solid var(--line); display: grid; gap: 10px; }
+.note:empty { display: none; }
 .panel h2 { font-size: 14px; font-weight: 650; }
-.panel h2 small { font-weight: 400; font-size: 12.5px; color: var(--muted); }
+.panel small { font-weight: 400; font-size: 12.5px; color: var(--muted); }
 .note { font-size: 12.5px; color: var(--muted); text-wrap: pretty; }
 .error { font-size: 13px; color: var(--danger); }
 .warn { font-size: 13px; color: var(--warn); }
@@ -94,12 +96,16 @@ input[type="range"] { accent-color: var(--text); height: 22px; margin: 0; }
 .tools button[aria-pressed="true"] { border-color: var(--text); background: var(--control-hover); }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .row .btn { padding-inline: 6px; }
+a.btn { display: inline-grid; place-items: center; text-decoration: none; }
+.ready { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
 .progress { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .progress progress { grid-column: 1 / -1; width: 100%; height: 6px; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: var(--control); }
 .progress progress::-webkit-progress-bar { background: var(--control); }
 .progress progress::-webkit-progress-value { background: var(--mark); }
 .progress progress::-moz-progress-bar { background: var(--mark); }
-.keys summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.panel summary { cursor: pointer; }
+#retouch summary { font-weight: 650; }
+.keys summary { font-size: 13px; color: var(--muted); }
 .keys dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12.5px; margin-top: 8px; }
 .keys dt { white-space: nowrap; }
 .keys dd { color: var(--muted); }
@@ -127,7 +133,7 @@ select, input[type="text"] { background: var(--control); border: 1px solid var(-
   .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto minmax(0, 34dvh); }
   .layout[data-empty] { grid-template-rows: minmax(0, 1fr); }
   .strip { order: 1; border-right: 0; border-top: 1px solid var(--line); overflow: auto hidden; }
-  .strip ol { grid-auto-flow: column; grid-auto-columns: 76px; padding: 6px; }
+  .strip ol { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 76px; padding: 6px; }
   .photo { contain-intrinsic-size: 76px 76px; }
   .photo .name, .photo .remove { display: none; }
   .photo .status { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
