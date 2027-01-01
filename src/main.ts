@@ -179,6 +179,7 @@ const batch = { done: 0, failed: 0, /** Segundos por foto, media móvil. */ pace
 
 const detector = new Detector({
   download(loaded, total) {
+    if (total && loaded >= total) return progress(0, 'Preparando el detector…');
     const mb = (n: number) => Math.round(n / 1e6);
     progress(total ? loaded / total : 0, `Descargando el modelo: ${mb(loaded)}${total ? ` de ${mb(total)}` : ''} MB`);
   },
@@ -205,7 +206,7 @@ function enqueue(targets: Photo[]): void {
 async function work(): Promise<void> {
   Object.assign(batch, { done: 0, failed: 0, pace: 0, timed: 0 });
   keepAwake(true);
-  progress(0, 'Preparando…');
+  progress(0, 'Preparando el detector…');
   for (let p = queue.shift(); p; p = queue.shift()) {
     // Mientras esperaba se ha quitado de la lista, o no se ha podido abrir.
     if (!photos.includes(p) || p.status !== 'queued') continue;
