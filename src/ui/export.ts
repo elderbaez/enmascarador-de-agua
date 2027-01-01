@@ -179,8 +179,9 @@ export function setupExport({ pool, files: masks, photos, params, done }: Deps):
   };
   link.onclick = () => {
     done();
-    // Se cierra después de que el navegador haya recogido el archivo.
-    if (!$('export-ready').hidden) setTimeout(() => dialog.close(), 500);
+    // Se cierra después de que el navegador haya recogido el archivo, salvo que ya se esté exportando otra cosa.
+    const saved = link.href;
+    if (!$('export-ready').hidden) setTimeout(() => { if (link.href === saved) dialog.close(); }, 500);
   };
 
   $('export-folder').onclick = async () => {

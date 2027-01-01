@@ -34,6 +34,8 @@ type Layer = Omit<wgsl.Conv, 'float' | 'residual'> & {
 /** Lista de pasos que se graba una vez y se repite con cada tesela. */
 class Program {
   private readonly steps: { pipeline: GPUComputePipeline; group: GPUBindGroup; size: number[] }[] = [];
+  /** Las 12 capas del transformer comparten programas: cada uno se compila una vez. */
+  private readonly pipelines = new Map<string, GPUComputePipeline>();
 
   constructor(private readonly device: GPUDevice, private readonly weights: Map<string, Weights>) {}
 
@@ -48,8 +50,12 @@ class Program {
   }
 
   step(code: string, buffers: GPUBuffer[], ...size: number[]): void {
-    const module = this.device.createShaderModule({ code });
-    const pipeline = this.device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'main' } });
+    let pipeline = this.pipelines.get(code);
+    if (!pipeline) {
+      const module = this.device.createShaderModule({ code });
+      pipeline = this.device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'main' } });
+      this.pipelines.set(code, pipeline);
+    }
     const entries = buffers.map((buffer, binding) => ({ binding, resource: { buffer } }));
     const group = this.device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries });
     this.steps.push({ pipeline, group, size });
