@@ -1,5 +1,5 @@
 import { buildMask, coverage, decodeRuns, rowUpsampler, toSensorOrientation } from './core/mask';
-import { context, inflate } from './core/pixels';
+import { context, inflate, largeContext } from './core/pixels';
 import { encodeGrayPng } from './core/png';
 import { parseJpeg, readHeader, withMetadata, withoutRotation } from './core/jpeg';
 import type { MaskSource, MediaResponse, MediaResults, MediaTask } from './core/messages';
@@ -34,19 +34,18 @@ async function preview(s: MaskSource, width: number, height: number): Promise<Me
   return { mask: small, coverage: coverage(mask) };
 }
 
-/** Máscara con las mismas dimensiones y orientación que los píxeles guardados en la foto. */
+/** Máscara con la misma orientación que los píxeles guardados en la foto, y su tamaño final. */
 async function sensorMask(file: File, s: MaskSource) {
   const header = await readHeader(file);
   const info = parseJpeg(header);
-  const m = toSensorOrientation(await maskOf(s), s.w, s.h, info?.orientation ?? 1);
-  return { header, info, m };
+  const orientation = info?.orientation ?? 1;
+  const m = toSensorOrientation(await maskOf(s), s.w, s.h, orientation);
+  const [width, height] = orientation >= 5 ? [s.fullH, s.fullW] : [s.fullW, s.fullH];
+  return { header, info, m, width, height };
 }
 
 async function exportMask(file: File, s: MaskSource, invert: boolean): Promise<MediaResults['mask']> {
-  const { header, info, m } = await sensorMask(file, s);
-  const bitmap = await createImageBitmap(info ? withoutRotation(file, header, info) : file);
-  const { width, height } = bitmap;
-  bitmap.close();
+  const { m, width, height } = await sensorMask(file, s);
   const fill = rowUpsampler(m.mask, m.w, m.h, width, height);
   const water = invert ? 255 : 0;
   const blob = await encodeGrayPng(width, height, (y, row) => {
@@ -57,10 +56,9 @@ async function exportMask(file: File, s: MaskSource, invert: boolean): Promise<M
 }
 
 async function exportPainted(file: File, s: MaskSource): Promise<MediaResults['painted']> {
-  const { header, info, m } = await sensorMask(file, s);
+  const { header, info, m, width, height } = await sensorMask(file, s);
+  const ctx = largeContext(width, height);
   const bitmap = await createImageBitmap(info ? withoutRotation(file, header, info) : file);
-  const { width, height } = bitmap;
-  const ctx = context(width, height);
   ctx.drawImage(bitmap, 0, 0);
   bitmap.close();
   const fill = rowUpsampler(m.mask, m.w, m.h, width, height);

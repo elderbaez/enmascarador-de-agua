@@ -1,6 +1,7 @@
 import { makeZip } from 'client-zip';
 import type { MaskParams } from '../core/mask';
 import { applyTemplate, outputDirs, PRESETS, templateError } from '../core/names';
+import type { MaskFiles } from '../masks';
 import type { MediaPool } from '../pool';
 import { hasMask, sourceOf, type Photo } from '../state';
 import { $, plural, toast } from './dom';
@@ -14,12 +15,19 @@ const PAINTED_DIR = 'fotos_sin_agua';
 
 interface Deps {
   pool: MediaPool;
+  files: MaskFiles;
   photos: () => Photo[];
   params: () => MaskParams;
   done: () => void;
 }
 
-export function setupExport({ pool, photos, params, done }: Deps): () => void {
+interface Exporter {
+  open(): void;
+  /** El programa elegido espera el agua en blanco. */
+  inverted(): boolean;
+}
+
+export function setupExport({ pool, files: masks, photos, params, done }: Deps): Exporter {
   const dialog = $<HTMLDialogElement>('export');
   const preset = $<HTMLSelectElement>('preset');
   const template = $<HTMLInputElement>('template');
@@ -34,6 +42,7 @@ export function setupExport({ pool, photos, params, done }: Deps): () => void {
 
   const current = () => PRESETS.find((p) => p.id === preset.value)!;
   const painted = () => dialog.querySelector<HTMLInputElement>('input[name="what"]:checked')!.value === 'painted';
+  const inverted = () => preset.value === 'custom' && invert.checked;
   const currentTemplate = () => (preset.value === 'custom' ? template.value.trim() : current().template);
 
   function problem(): string | null {
@@ -75,23 +84,22 @@ export function setupExport({ pool, photos, params, done }: Deps): () => void {
     const dirs = outputDirs(ready);
     const isPainted = painted();
     const tpl = currentTemplate();
-    const inverted = preset.value === 'custom' && invert.checked;
-    const settings = params();
-    const pending: Promise<{ blob: Blob }>[] = [];
+    const white = inverted();
+    const settings = { ...params() };
+    const pending: Promise<Blob>[] = [];
     let started = 0;
     const start = () => {
       const p = ready[started++];
-      const source = sourceOf(p, settings);
       const task = isPainted
-        ? pool.run({ kind: 'painted', file: p.file, source })
-        : pool.run({ kind: 'mask', file: p.file, source, invert: inverted });
+        ? pool.run({ kind: 'painted', file: p.file, source: sourceOf(p, settings) }).then((r) => r.blob)
+        : masks.get(p, settings, white);
       const named = task.catch((e: Error) => { throw new Error(`${p.name}: ${e.message}`); });
       named.catch(() => {}); // el error se recoge al llegarle el turno
       pending.push(named);
     };
     while (started < Math.min(PARALLEL, ready.length)) start();
     for (let i = 0; i < ready.length; i++) {
-      const { blob } = await pending.shift()!;
+      const blob = await pending.shift()!;
       if (job.cancelled) return;
       if (started < ready.length) start();
       const file = isPainted ? ready[i].name : applyTemplate(tpl, ready[i].name);
@@ -102,15 +110,17 @@ export function setupExport({ pool, photos, params, done }: Deps): () => void {
     }
   }
 
-  async function run(save: (job: { cancelled: boolean }) => Promise<string>): Promise<void> {
+  /** `save` devuelve el aviso final, o nada si aún falta que el usuario guarde el archivo. */
+  async function run(save: (job: { cancelled: boolean }) => Promise<string | null>): Promise<void> {
     const job = (running = { cancelled: false });
+    forgetZip();
     refresh();
     $('export-progress').hidden = false;
     $<HTMLProgressElement>('export-bar').value = 0;
     $('export-text').textContent = 'Preparando…';
     try {
       const message = await save(job);
-      if (!job.cancelled) {
+      if (!job.cancelled && message) {
         done();
         dialog.close();
         toast(message);
@@ -128,24 +138,51 @@ export function setupExport({ pool, photos, params, done }: Deps): () => void {
     }
   }
 
-  $('export-zip').onclick = () =>
-    run(async (job) => {
+  const link = $<HTMLAnchorElement>('export-link');
+  function forgetZip(): void {
+    if (link.href) URL.revokeObjectURL(link.href);
+    link.removeAttribute('href');
+    $('export-ready').hidden = true;
+  }
+
+  $('export-zip').onclick = () => {
+    const tapped = performance.now();
+    return run(async (job) => {
       let count = 0;
+      let failure: unknown;
       async function* entries() {
-        for await (const f of files(job)) {
-          count++;
-          yield { name: f.path, input: f.blob, lastModified: new Date() };
+        try {
+          for await (const f of files(job)) {
+            count++;
+            yield { name: f.path, input: f.blob, lastModified: new Date() };
+          }
+        } catch (e) {
+          failure = e;
+          throw e;
         }
       }
-      const blob = await new Response(makeZip(entries())).blob();
-      if (job.cancelled) return '';
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = painted() ? `${PAINTED_DIR}.zip` : 'mascaras_agua.zip';
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+      // Si falla una foto, el navegador da un «Failed to fetch» genérico: se recupera la causa.
+      const blob = await new Response(makeZip(entries())).blob().catch((e) => { throw failure ?? e; });
+      if (job.cancelled) return null;
+      link.href = URL.createObjectURL(blob);
+      link.download = painted() ? `${PAINTED_DIR}.zip` : 'mascaras_agua.zip';
+      // Pasados unos segundos desde la pulsación, el navegador puede bloquear la descarga sin avisar.
+      const allowed = navigator.userActivation?.isActive ?? performance.now() - tapped < 1000;
+      if (!allowed) {
+        $('export-size').textContent = `${plural(count, 'archivo', 'archivos')}, ${(blob.size / 1e6).toLocaleString('es', { maximumFractionDigits: 1 })} MB`;
+        $('export-ready').hidden = false;
+        return null;
+      }
+      link.click();
       return `ZIP descargado con ${plural(count, 'archivo', 'archivos')}.`;
     });
+  };
+  link.onclick = () => {
+    done();
+    // Se cierra después de que el navegador haya recogido el archivo, salvo que ya se esté exportando otra cosa.
+    const saved = link.href;
+    if (!$('export-ready').hidden) setTimeout(() => { if (link.href === saved) dialog.close(); }, 500);
+  };
 
   $('export-folder').onclick = async () => {
     let root: FileSystemDirectoryHandle;
@@ -174,7 +211,7 @@ export function setupExport({ pool, photos, params, done }: Deps): () => void {
   };
 
   dialog.addEventListener('close', () => { if (running) running.cancelled = true; });
-  dialog.addEventListener('input', refresh);
+  dialog.addEventListener('input', () => { if (!running) forgetZip(); refresh(); });
   preset.addEventListener('change', () => {
     if (preset.value === 'custom' && !template.value) template.value = current().template;
     try { localStorage.setItem('programa', preset.value); } catch { /* no es imprescindible */ }
@@ -185,9 +222,13 @@ export function setupExport({ pool, photos, params, done }: Deps): () => void {
     if ((e as SubmitEvent).submitter?.id !== 'export-close') e.preventDefault();
   });
 
-  return () => {
-    if (preset.value === 'custom' && !template.value) template.value = current().template;
-    refresh();
-    dialog.showModal();
+  return {
+    inverted,
+    open() {
+      if (preset.value === 'custom' && !template.value) template.value = current().template;
+      forgetZip();
+      refresh();
+      dialog.showModal();
+    },
   };
 }

@@ -9,6 +9,12 @@ interface Job {
   reject(e: Error): void;
 }
 
+/** Cada worker puede tener una foto entera en memoria, y las tabletas y móviles tienen menos. */
+function defaultSize(): number {
+  const limit = matchMedia('(pointer: coarse)').matches ? 2 : 4;
+  return Math.max(1, Math.min(limit, (navigator.hardwareConcurrency || 2) - 1));
+}
+
 const PRIORITY: Record<Kind, number> = { mask: 0, painted: 0, preview: 1, thumb: 2 };
 
 /** Reparto de tareas de imagen entre varios workers, primero las más urgentes. */
@@ -17,7 +23,7 @@ export class MediaPool {
   private queue: Job[] = [];
   private nextId = 1;
 
-  constructor(size = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1))) {
+  constructor(size = defaultSize()) {
     for (let i = 0; i < size; i++) {
       this.idle.push(new Worker(new URL('./media.worker.ts', import.meta.url), { type: 'module' }));
     }
