@@ -14,6 +14,15 @@ const write = (binding: number, name: string) =>
 const main = (size: string) => `@compute @workgroup_size(${size}) fn main(@builtin(global_invocation_id) g: vec3u)`;
 const each = (n: number, line: (i: number) => string) => Array.from({ length: n }, (_, i) => line(i)).join('\n');
 
+/**
+ * Bucle de `count` vueltas, hechas de varias en varias. Safari vigila cada una
+ * con un contador en memoria que no se puede optimizar, así que conviene dar pocas.
+ */
+function loop(count: number, body: (i: string) => string): string {
+  const step = [4, 5, 3, 2].find((n) => count % n === 0) ?? 1;
+  return `for (var i = 0u; i < ${count}u; i += ${step}u) {\n${each(step, (n) => `{ ${body(n ? `i + ${n}u` : 'i')} }`)}\n}`;
+}
+
 export interface Conv {
   inputs: number;
   outputs: number;
@@ -57,15 +66,13 @@ ${main('8, 8')} {
   let row = g.y * 4u;
   if (g.x >= ${outputs}u || row >= ${rows}u) { return; }
   ${each(4, (i) => `var y${i} = vec4f();`)}
-  var k = g.x * ${kernel * kernel * inputs}u;
   ${spatial ? `for (var n = 0u; n < ${kernel * kernel}u; n++) {
   let d = vec2i(vec2u(n % ${kernel}u, n / ${kernel}u)) - ${pad};
-  ${each(4, (i) => `let p${i} = place(row + ${i}u, d);`)}` : each(4, (i) => `let b${i} = (row + ${i}u) * ${inputs}u;`)}
-  for (var i = 0u; i < ${inputs}u; i++) {
-    ${c.float ? 'let m = w[k];' : 'let q = w[k];\n    let m = mat4x4f(unpack4x8snorm(q.x), unpack4x8snorm(q.y), unpack4x8snorm(q.z), unpack4x8snorm(q.w));'}
-    k++;
-    ${each(4, (i) => (spatial ? `y${i} += m * (a[p${i}.at + i] * p${i}.inside);` : `y${i} += m * a[b${i} + i];`))}
-  }
+  ${each(4, (i) => `let p${i} = place(row + ${i}u, d);`)}` : `let n = 0u;\n${each(4, (i) => `let b${i} = (row + ${i}u) * ${inputs}u;`)}`}
+  let k = (g.x * ${kernel * kernel}u + n) * ${inputs}u;
+  ${loop(inputs, (at) => `${c.float ? `let m = w[k + ${at}];` : `let q = w[k + ${at}];
+    let m = mat4x4f(unpack4x8snorm(q.x), unpack4x8snorm(q.y), unpack4x8snorm(q.z), unpack4x8snorm(q.w));`}
+    ${each(4, (i) => (spatial ? `y${i} += m * (a[p${i}.at + ${at}] * p${i}.inside);` : `y${i} += m * a[b${i} + ${at}];`))}`)}
   ${spatial ? '}' : ''}
   let scale = s[g.x * 2u];
   let bias = s[g.x * 2u + 1u];
@@ -79,18 +86,18 @@ ${main('8, 8')} {
 
 /** Normalización de cada fila. Puede saltarse las primeras y dejar hueco entre bloques en la salida. */
 export function norm(width: number, rows: number, out = { skip: 0, stride: width, offset: 0 }): string {
-  const loop = (body: string) => `for (var i = 0u; i < ${width}u; i++) { ${body} }`;
   return `${read(0, 'a')}${read(1, 's')}${write(2, 'o')}
 ${main('32')} {
   if (g.x >= ${rows}u) { return; }
   let b = (g.x + ${out.skip}u) * ${width}u;
   var mean = 0.0;
-  ${loop('mean += dot(a[b + i], vec4f(1.0));')}
+  ${loop(width, (i) => `mean += dot(a[b + ${i}], vec4f(1.0));`)}
   mean /= ${width * 4}.0;
   var v = 0.0;
-  ${loop('let d = a[b + i] - mean; v += dot(d, d);')}
+  ${loop(width, (i) => `let d = a[b + ${i}] - mean; v += dot(d, d);`)}
   v = inverseSqrt(v / ${width * 4}.0 + 1e-6);
-  ${loop(`o[g.x * ${out.stride}u + ${out.offset}u + i] = (a[b + i] - mean) * v * s[i * 2u] + s[i * 2u + 1u];`)}
+  let c = g.x * ${out.stride}u + ${out.offset}u;
+  ${loop(width, (i) => `let j = ${i}; o[c + j] = (a[b + j] - mean) * v * s[j * 2u] + s[j * 2u + 1u];`)}
 }`;
 }
 
@@ -126,10 +133,8 @@ ${main('8, 8')} {
   let q = g.y * ${4 * row}u + g.z * ${t.size}u;
   let k = g.x * ${4 * row}u + g.z * ${t.size}u + ${width}u;
   ${each(4, (i) => `var y${i} = vec4f();`)}
-  for (var i = 0u; i < ${t.size}u; i++) {
-    let m = mat4x4f(${[0, 1, 2, 3].map((j) => `a[k + i + ${j * row}u]`).join(', ')});
-    ${each(4, (i) => `y${i} += a[q + i + ${i * row}u] * m;`)}
-  }
+  ${loop(t.size, (at) => `let m = mat4x4f(${[0, 1, 2, 3].map((j) => `a[k + ${at} + ${j * row}u]`).join(', ')});
+    ${each(4, (i) => `y${i} += a[q + ${at} + ${i * row}u] * m;`)}`)}
   let b = (g.z * ${rows}u + g.y * 4u) * ${quads}u + g.x;
   ${each(4, (i) => `o[b + ${i * quads}u] = y${i} * ${1 / Math.sqrt(t.size * 4)};`)}
 }`;
@@ -146,15 +151,11 @@ ${main('64')} {
   let last = b + ${quads - 1}u;
   o[last] = select(vec4f(-1e9), o[last], vec4<bool>(${real.join(', ')}));
   var top = o[b];
-  for (var i = b + 1u; i <= last; i++) { top = max(top, o[i]); }
+  ${loop(quads, (i) => `top = max(top, o[b + ${i}]);`)}
   let peak = max(max(top.x, top.y), max(top.z, top.w));
   var sum = 0.0;
-  for (var i = b; i <= last; i++) {
-    let e = exp(max(o[i] - peak, vec4f(-80.0)));
-    o[i] = e;
-    sum += dot(e, vec4f(1.0));
-  }
-  for (var i = b; i <= last; i++) { o[i] /= sum; }
+  ${loop(quads, (i) => `let j = b + ${i}; let e = exp(max(o[j] - peak, vec4f(-80.0))); o[j] = e; sum += dot(e, vec4f(1.0));`)}
+  ${loop(quads, (i) => `o[b + ${i}] /= sum;`)}
 }`;
 }
 
@@ -165,13 +166,10 @@ export function attend(t: Attention): string {
 ${main('8, 8')} {
   if (g.x >= ${width}u || g.y >= ${quads}u) { return; }
   let s = (g.x / ${t.size}u * ${rows}u + g.y * 4u) * ${quads}u;
-  var v = ${2 * width}u + g.x;
   ${each(4, (i) => `var y${i} = vec4f();`)}
-  for (var i = 0u; i < ${quads}u; i++) {
+  ${loop(quads, (at) => `let v = (${at}) * ${4 * row}u + ${2 * width}u + g.x;
     let m = mat4x4f(${[0, 1, 2, 3].map((j) => `a[v + ${j * row}u]`).join(', ')});
-    v += ${4 * row}u;
-    ${each(4, (i) => `y${i} += m * p[s + i + ${i * quads}u];`)}
-  }
+    ${each(4, (i) => `y${i} += m * p[s + ${at} + ${i * quads}u];`)}`)}
   let b = g.y * ${4 * width}u + g.x;
   ${each(4, (i) => `o[b + ${i * width}u] = y${i};`)}
 }`;
